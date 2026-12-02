@@ -122,7 +122,8 @@ function Search({ user }) {
       <main className="dashboard">
         <aside>
           <h2>Filters</h2>
-          <FilterPanel key={revision} initial={filters} onApply={apply} onReset={() => apply({})} />
+          <FilterPanel key={revision} initial={filters} onApply={apply} onReset={() => apply({})} signedIn={!!user} />
+          {user && <p className="muted"><Link href="/commute-destinations"><a>Commute destinations</a></Link> set the travel times shown on each listing.</p>}
           <h2>Ranking</h2>
           {groupId ? <p className="muted field-note">With a group selected, each member is ranked by their own stated preferences.</p>
             : <RankingWeights key={`weights-${revision}-${JSON.stringify(preferences)}`} base={base} weights={weights}
@@ -136,6 +137,7 @@ function Search({ user }) {
 
         <section aria-labelledby="results-heading" ref={resultsTop} className="results">
           {notice && <p role="status" className="muted">{notice}</p>}
+          {status === "ready" && page.notes?.map(note => <p key={note} role="status" className="muted">{note}</p>)}
           {saved && <p>Saved search · <strong>{saved.name}</strong></p>}
           <div className="results-bar">
             <h2 id="results-heading">

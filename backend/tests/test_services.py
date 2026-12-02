@@ -308,7 +308,7 @@ def test_comparison_preview_save_share_and_change_tracking(client, db):
             "status"} <= set(rows)
     assert rows["amenities"]["cells"][0]["value"] == ["laundry_in_building"]
     assert rows["address_line"]["cells"][1]["value"] == "2 Other Street"
-    assert "Commute estimates are not available yet." in preview.json()["notes"]
+    assert "Sign in and add a commute destination to compare commutes." in preview.json()["notes"]
 
     # A tie is never marked best, and one known value is not enough to rank.
     tie_rows = {row["key"]: row for row in client.post(
@@ -482,3 +482,85 @@ def test_account_deletion_scrubs_personal_data_and_shared_content(client):
     # The owner is now alone, so the group is dissolved with the account.
     assert client.request("DELETE", "/me", json={"password": PASSWORD}, headers=owner_headers).status_code == 204
     assert client.get(f"/groups/{crew['id']}", headers=owner_headers).status_code == 401
+
+
+# --- commute (UC-3, R-3.5, IF-11) -------------------------------------------------------
+
+
+def test_commute_estimates_and_limit(client):
+    from roomly.service.routing import CommuteEstimator, RoutingSimulator
+
+    headers, _ = account(client, "person@example.com")
+    near = listing(client, headers, address_line="10 Near St", latitude=40.6950, longitude=-73.9860)
+    far = listing(client, headers, address_line="20 Far Ave", borough="queens", latitude=40.7605, longitude=-73.9150)
+    nowhere = listing(client, headers, address_line="30 No Pin Rd")      # no coordinates: commute Unknown
+    work = client.post("/me/commute-destinations", json={
+        "label": "Work", "address": "6 MetroTech Center", "latitude": 40.6943, "longitude": -73.9865,
+        "mode": "transit"}, headers=headers)
+    assert work.status_code == 201
+
+    # Guests get no commutes, and a commute limit is explained rather than applied.
+    guest = client.get("/search", params={"max_commute_minutes": 30}).json()
+    assert guest["total"] == 3 and guest["items"][0]["commutes"] == []
+    assert any("commute" in note for note in guest["notes"])
+
+    page = client.get("/search", headers=headers).json()
+    by_id = {item["id"]: item["commutes"] for item in page["items"]}
+    assert by_id[near["id"]][0] | {"minutes": None} == {
+        "destination_id": work.json()["id"], "label": "Work", "mode": "transit", "minutes": None, "status": "estimate"}
+    assert by_id[near["id"]][0]["minutes"] < by_id[far["id"]][0]["minutes"]
+    assert by_id[nowhere["id"]][0] | {"destination_id": None} == {
+        "destination_id": None, "label": "Work", "mode": "transit", "minutes": None, "status": "unknown"}
+
+    # The limit is a hard constraint on every destination; an Unknown commute fails it (R-3.1).
+    limited = client.get("/search", params={"max_commute_minutes": 15}, headers=headers).json()
+    assert [item["id"] for item in limited["items"]] == [near["id"]] and limited["total"] == 1
+    assert limited["notes"] == []
+
+    # Ranking uses the routing estimates: the nearer listing scores higher on commute (R-3.3).
+    ranked = client.get("/search", params={"weight": "commute:5"}, headers=headers).json()["items"]
+    commute = {item["id"]: next(f for f in item["ranking"]["factors"] if f["factor"] == "commute")
+               for item in ranked}
+    assert commute[near["id"]]["value"] > commute[far["id"]]["value"]
+    assert commute[nowhere["id"]]["value"] is None and commute[nowhere["id"]]["contribution"] == 0
+    assert ranked[0]["id"] == near["id"]
+
+    # A destination without a location makes every commute Unknown, and the response says why.
+    client.post("/me/commute-destinations", json={"label": "Gym", "address": "Somewhere"}, headers=headers)
+    blocked = client.get("/search", params={"max_commute_minutes": 15}, headers=headers).json()
+    assert blocked["total"] == 0 and any("Gym has no location" in note for note in blocked["notes"])
+
+    # Slow routing (over the deadline): a rough estimate labeled approx (UC-3 alt. 1).
+    services = client.app.state.services
+    services.search.commutes = CommuteEstimator(RoutingSimulator("slow", slow_seconds=0.3), deadline=0.05)
+    slow = client.get("/search", headers=headers).json()
+    assert {c["status"] for item in slow["items"] for c in item["commutes"]} == {"approx", "unknown"}
+    assert slow["items"][0]["commutes"][1]["status"] == "unknown"   # the Gym has no location
+
+    # Routing down: commutes unavailable, the limit is not applied, search still answers (UC-3 alt. 2).
+    services.search.commutes = CommuteEstimator(RoutingSimulator("outage"))
+    down = client.get("/search", params={"max_commute_minutes": 15}, headers=headers).json()
+    assert down["total"] == 3
+    assert {c["status"] for item in down["items"] for c in item["commutes"]} == {"unavailable", "unknown"}
+    assert any("unavailable" in note for note in down["notes"])
+
+
+def test_comparison_shows_commute_per_destination(client):
+    headers, _ = account(client, "person@example.com")
+    near = listing(client, headers, address_line="10 Near St", latitude=40.6950, longitude=-73.9860)
+    far = listing(client, headers, address_line="20 Far Ave", latitude=40.7605, longitude=-73.9150)
+    ids = {"listing_ids": [near["id"], far["id"]]}
+
+    guest = client.post("/comparisons/preview", json=ids).json()
+    assert [row["key"] for row in guest["rows"] if row["key"].startswith("commute")] == ["commute"]
+
+    destination = client.post("/me/commute-destinations", json={
+        "label": "Gym", "latitude": 40.6943, "longitude": -73.9865, "mode": "bike"}, headers=headers).json()
+    table = client.post("/comparisons/preview", json=ids, headers=headers).json()
+    row = next(row for row in table["rows"] if row["key"] == f"commute:{destination['id']}")
+    assert row["label"] == "Commute to Gym (bike)" and row["direction"] == "lower"
+    assert [cell["best"] for cell in row["cells"]] == [True, False]
+    assert all(cell["known"] and cell["note"] is None for cell in row["cells"])
+
+    saved = client.post("/comparisons", json=ids, headers=headers).json()
+    assert any(r["key"] == f"commute:{destination['id']}" for r in saved["table"]["rows"])

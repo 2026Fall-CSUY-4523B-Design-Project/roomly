@@ -35,6 +35,7 @@ class ComparisonCell(DTO):
     value: Any
     known: bool
     best: bool
+    note: str | None = None   # e.g. "approx." for a rough commute estimate (UC-3 alt. 1)
 
 
 class ComparisonRow(DTO):

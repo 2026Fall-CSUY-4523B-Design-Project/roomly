@@ -49,6 +49,8 @@ Svc = Annotated[Services, Depends(services)]
 Token = Annotated[str, Depends(bearer_token)]
 CurrentUser = Annotated[User, Depends(current_user)]
 OptionalUser = Annotated[User | None, Depends(optional_user)]
+# OpenAPI for routes that take OptionalUser: no credentials, or a bearer token.
+GUEST_OR_BEARER = {"security": [{}, {"bearerAuth": []}]}
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE)]
 Offset = Annotated[int, Query(ge=0)]
 

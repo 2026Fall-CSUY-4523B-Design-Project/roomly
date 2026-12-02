@@ -66,5 +66,7 @@ export const forgotPassword = (email) => accountRequest("/auth/forgot-password",
 export const resetPassword = (token, password) =>
   accountRequest("/auth/reset-password", { method: "POST", body: { token, password } });
 
-export const previewComparison = (listingIds) =>
-  accountRequest("/comparisons/preview", { method: "POST", body: { listing_ids: listingIds } });
+// Signed in, pass `request` so the table carries the caller's commute rows (one per destination).
+export const previewComparison = (listingIds, request = null) => request
+  ? request("/comparisons/preview", { method: "POST", body: { listing_ids: listingIds } })
+  : accountRequest("/comparisons/preview", { method: "POST", body: { listing_ids: listingIds } });
