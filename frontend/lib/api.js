@@ -5,17 +5,25 @@ async function get(path, params) {
   return res.json();
 }
 
-export function searchListings(filters = {}, { sort = "newest", limit = 20, offset = 0 } = {}) {
+// GET /search query (UC-3): hard-constraint filters, ranking weights (`weight=attribute:n`),
+// an optional group for the per-member fit matrix, then sort and page.
+export function searchQuery(filters = {}, { sort = "rank", limit = 20, offset = 0, weights = {}, groupId } = {}) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
     if (value === null || value === undefined || value === "") continue;
     if (Array.isArray(value)) value.forEach((v) => params.append(key, v));
     else params.set(key, value);
   }
+  for (const [name, weight] of Object.entries(weights)) params.append("weight", `${name}:${weight}`);
+  if (groupId) params.set("group_id", groupId);
   params.set("sort", sort);
   params.set("limit", limit);
   params.set("offset", offset);
-  return get("/search", params);
+  return params;
+}
+
+export function searchListings(filters = {}, options = {}) {
+  return get("/search", searchQuery(filters, options));
 }
 
 export async function accountRequest(path, { method = "GET", body, token } = {}) {

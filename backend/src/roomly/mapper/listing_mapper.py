@@ -138,9 +138,15 @@ class ListingMapper(Mapper):
              ORDER BY created_at"""
         return self._all(Listing, sql, {"postal": postal_code, "address": address_line, "unit": unit})
 
-    def search(self, f: ListingFilter, sort: ListingSort, limit: int, offset: int) -> tuple[list[Listing], int]:
+    def search(self, f: ListingFilter, sort: ListingSort) -> list[Listing]:
+        """Every searchable listing that meets the hard constraints, in one SQL statement (UC-3).
+        The page is cut after ranking, which compares each result with the others."""
+        where, params = self._where(f)
+        return self._all(Listing, f"SELECT {_LISTING} FROM listing WHERE {where} ORDER BY {_ORDER[sort]}", params)
+
+    def _where(self, f: ListingFilter) -> tuple[str, dict[str, Any]]:
         clauses = ["status = 'searchable'"]
-        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        params: dict[str, Any] = {}
         for name, clause in _CLAUSES:
             value = getattr(f, name)
             if value is not None and value != []:
@@ -154,10 +160,7 @@ class ListingMapper(Mapper):
             params["amenities"] = f.amenities
         if f.no_broker_fee:
             clauses.append("broker_fee_cents = 0")
-        where = " AND ".join(clauses)
-        total = int(self._scalar(f"SELECT count(*) FROM listing WHERE {where}", params))
-        sql = f"SELECT {_LISTING} FROM listing WHERE {where} ORDER BY {_ORDER[sort]} LIMIT %(limit)s OFFSET %(offset)s"
-        return self._all(Listing, sql, params), total
+        return " AND ".join(clauses), params
 
 
 class SourceMapper(Mapper):
