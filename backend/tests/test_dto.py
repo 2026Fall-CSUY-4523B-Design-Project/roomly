@@ -127,5 +127,5 @@ def test_openapi_documents_bodies_responses_and_bearer_auth() -> None:
     schema = create["requestBody"]["content"]["application/json"]["schema"]
     assert schema == {"$ref": "#/components/schemas/CreateGroupRequest"}
     assert "201" in create["responses"] and "422" in create["responses"]
-    assert "security" not in doc["paths"]["/search"]["get"]
+    assert doc["paths"]["/search"]["get"]["security"] == [{}, {"bearerAuth": []}]   # guests allowed, token optional
     assert doc["info"]["version"] == version("roomly")   # the API reports the release version
