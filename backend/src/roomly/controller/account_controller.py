@@ -1,4 +1,4 @@
-"""Login use case (§8.1.2.1): /auth and /me."""
+"""Login use case (UC-1): /auth and /me."""
 
 from fastapi import APIRouter, BackgroundTasks, Response
 

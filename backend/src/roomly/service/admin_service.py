@@ -1,12 +1,10 @@
-"""Listing Administration (§8.1.2.4): sources, the duplicate review queue, data reports (R-2.3, R-2.4).
+"""Listing Administration (UC-2): sources, the duplicate review queue, data reports (R-2.3, R-2.4).
 
 Merging never moves source records: the newcomer's listing is marked ``merged`` and points
 at the surviving listing, whose card then shows both records. A split clears that pointer and
 withdraws the conflicts the merge recorded, so an incorrect merge can be undone.
 """
 
-import datetime as dt
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -30,23 +28,7 @@ from roomly.mapper.listing_mapper import (
     SourceRecordMapper,
 )
 from roomly.service.errors import Conflict, Forbidden, NotFound
-from roomly.service.listing_service import in_search_scope
-
-# Values a merge reconciles: fill what the survivor does not know, record what disagrees.
-_MERGE_FIELDS = (
-    "title", "address_line", "unit", "borough", "postal_code", "latitude", "longitude",
-    "advertised_rent_cents", "net_effective_rent_cents", "lease_term_months", "broker_fee_cents",
-    "monthly_fees_cents", "bedrooms", "bathrooms", "area_sqft", "move_in_date", "min_lease_days",
-    "availability",
-)
-
-
-def _json_value(value: Any) -> Any:
-    if isinstance(value, dt.date):
-        return value.isoformat()
-    if isinstance(value, Decimal):
-        return float(value)
-    return value
+from roomly.service.listing_service import in_search_scope, merge_listings
 
 
 class AdminService:
@@ -115,7 +97,7 @@ class AdminService:
             survivor = self._root(tx, listings, survivors)
             newcomer = self._root(tx, listings, newcomers) if newcomers is not None else None
             if newcomer is not None and newcomer.id != survivor.id:
-                self._merge_into(tx, survivor, newcomer, first.id, second.id)
+                merge_listings(tx, survivor, newcomer, first.id, second.id)
             reviewed = DuplicateMapper(tx).set_status(candidate.id, "merged", admin.id)
             return self._duplicate(tx, reviewed)
 
@@ -134,7 +116,7 @@ class AdminService:
             return self._duplicate(tx, reviewed)
 
     def split(self, admin: User, candidate_id: UUID) -> DuplicateDTO:
-        """§8.1.2.4 alt. flow 3: undo an incorrect merge after a user report."""
+        """UC-2: undo an incorrect merge after a user report (R-2.3)."""
         self._require_admin(admin)
         with self.db.transaction() as tx:
             candidate = DuplicateMapper(tx).lock(candidate_id)
@@ -222,29 +204,6 @@ class AdminService:
                 cleaned[field] = kept
         if cleaned != survivor.conflicts:
             ListingMapper(tx).update(survivor.id, {"conflicts": cleaned})
-
-    @staticmethod
-    def _merge_into(tx: Tx, survivor: Listing, newcomer: Listing, first_record: UUID, second_record: UUID) -> None:
-        """Fill the survivor's Unknown values and record disagreements, then mark the other listing merged."""
-        update: dict[str, Any] = {}
-        conflicts: dict[str, Any] = dict(survivor.conflicts)
-        for field in _MERGE_FIELDS:
-            mine, theirs = getattr(survivor, field), getattr(newcomer, field)
-            if mine is None and theirs is not None:
-                update[field] = theirs
-            elif mine is not None and theirs is not None and mine != theirs:
-                rows = conflicts.get(field, [])
-                if not any(row.get("value") == _json_value(theirs) for row in rows):
-                    conflicts[field] = [
-                        *rows,
-                        {"source_record_id": str(first_record), "value": _json_value(mine)},
-                        {"source_record_id": str(second_record), "value": _json_value(theirs)},
-                    ]
-        if conflicts != survivor.conflicts:
-            update["conflicts"] = conflicts
-        if update:
-            ListingMapper(tx).update(survivor.id, update)
-        ListingMapper(tx).set_status(newcomer.id, "merged", survivor.id)
 
     @staticmethod
     def _duplicate(tx: Tx, candidate: DuplicateCandidate) -> DuplicateDTO:

@@ -21,7 +21,7 @@ def test_unreachable_postgres_falls_back_to_sqlite(tmp_path: Path, caplog: pytes
     try:
         assert db.dialect == "sqlite"
         assert "falling back to SQLite" in caplog.text
-        assert db.migrate(Settings.from_env({}).migrations_dir) == ["0001_init", "0002_auth_email"]
+        assert db.migrate(Settings.from_env({}).migrations_dir) == ["0001_init", "0002_auth_email", "0003_trigger_names"]
         with db.transaction() as tx:
             assert tx.scalar("SELECT count(*) FROM app_user") == 0
     finally:

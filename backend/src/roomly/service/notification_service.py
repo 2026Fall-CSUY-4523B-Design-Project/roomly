@@ -2,10 +2,12 @@
 
 Creation happens inside the transaction of the event that causes it (a message, later an
 ingestion change), so an event and its alerts commit together. The unique key
-(recipient, kind, event) makes a retried event a no-op. Email sending, digests and quiet
-hours act on ``email_status = 'pending'`` rows and land with EmailClient in Sprint 5.
+(recipient, kind, event) makes a retried event a no-op. A message alert for someone with quiet
+hours or a digest is stored deferred; the inbox releases deferred alerts together once quiet hours
+are over. Email sending acts on ``email_status = 'pending'`` rows and lands with EmailClient.
 """
 
+import datetime as dt
 from uuid import UUID
 
 from roomly.db import Database
@@ -18,6 +20,7 @@ from roomly.entity import User
 from roomly.mapper.account_mapper import UserMapper
 from roomly.mapper.notification_mapper import NotificationMapper
 from roomly.service.errors import NotFound
+from roomly.service.notification_events import in_quiet_hours
 
 
 class NotificationService:
@@ -27,6 +30,10 @@ class NotificationService:
     def inbox(self, user: User, *, unread_only: bool, limit: int, offset: int) -> NotificationListDTO:
         with self.db.transaction() as tx:
             notifications = NotificationMapper(tx)
+            # Until the DeliveryWorker exists, opening the inbox outside quiet hours is what opens
+            # the delivery window: held alerts arrive together, as one batch.
+            if not in_quiet_hours(user, dt.datetime.now(dt.UTC)):
+                notifications.release_deferred(user.id)
             items, total = notifications.inbox(user.id, unread_only=unread_only, limit=limit, offset=offset)
             unread = notifications.unread_count(user.id)
         return NotificationListDTO(items=[NotificationDTO.from_entity(n) for n in items], total=total,

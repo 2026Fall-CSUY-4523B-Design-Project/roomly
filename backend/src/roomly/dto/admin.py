@@ -1,4 +1,4 @@
-"""DTOs for Listing Administration (§8.1.2.4, R-2.3, R-2.4)."""
+"""DTOs for Listing Administration (UC-2, R-2.3, R-2.4)."""
 
 import datetime as dt
 from typing import Any, Literal

@@ -1,4 +1,4 @@
-"""DTOs for Search and Ranking (§8.1.2.5, R-3.1, R-3.2) and the user's saved inputs."""
+"""DTOs for Search and Ranking (UC-3, R-3.1, R-3.2) and the user's saved inputs."""
 
 import datetime as dt
 from typing import Annotated, Any, Literal

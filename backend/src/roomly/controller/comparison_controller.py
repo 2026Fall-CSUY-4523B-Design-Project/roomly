@@ -1,4 +1,4 @@
-"""Comparison use case (§8.1.2.6): /comparisons."""
+"""Comparison use case (UC-4): /comparisons."""
 
 from uuid import UUID
 

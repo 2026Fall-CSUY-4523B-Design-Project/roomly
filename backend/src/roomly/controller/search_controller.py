@@ -1,4 +1,4 @@
-"""Search and Ranking use case (§8.1.2.5): /search, /saved-searches, /me/commute-destinations."""
+"""Search and Ranking use case (UC-3): /search, /saved-searches, /me/commute-destinations."""
 
 import datetime as dt
 from typing import Annotated

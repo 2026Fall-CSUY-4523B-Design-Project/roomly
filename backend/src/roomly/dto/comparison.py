@@ -1,4 +1,4 @@
-"""DTOs for Comparison (§8.1.2.6, R-4)."""
+"""DTOs for Comparison (UC-4, R-4)."""
 
 import datetime as dt
 from typing import Annotated, Any, Literal

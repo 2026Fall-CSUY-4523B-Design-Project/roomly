@@ -158,7 +158,7 @@ class PollMapper(Mapper):
         return vote
 
     def totals(self, poll_id: UUID) -> list[OptionTotal]:
-        """Only votes of current members count (§8.1.2.7 alt. flow 5)."""
+        """Only votes of current members count (UC-5 alt. flow 5)."""
         sql = """
             SELECT o.id AS option_id, count(m.id) AS votes
               FROM poll_option o

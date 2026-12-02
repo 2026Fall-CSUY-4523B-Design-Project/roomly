@@ -12,7 +12,7 @@ SQLite fallback. Backend details in [docs/backend/](docs/backend/README.md); fro
 ```
 backend/
   src/roomly/
-    controller/   HTTP routers, one per SSDS use case (§8.1.2.1–8)
+    controller/   HTTP routers, one per SSDS use case (UC-1 to UC-6)
     service/      business rules and transactions, one class per use case
     mapper/       hand-written SQL, one mapper per aggregate
     entity/       one dataclass per table

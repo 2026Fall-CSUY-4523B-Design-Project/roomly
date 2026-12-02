@@ -33,6 +33,14 @@ class NotificationMapper(Mapper):
                   "listing_id": listing_id, "title": title, "status": status, "email_status": email_status}
         return self._one(Notification, sql, params)
 
+    def release_deferred(self, user_id: UUID) -> int:
+        """Deferred → Delivered once the delivery window is open (Figure 9-9)."""
+        return self._exec(
+            """UPDATE notification SET status = 'delivered', delivered_at = now()
+                WHERE recipient_id = %(id)s AND status = 'deferred'""",
+            {"id": user_id},
+        )
+
     def inbox(self, user_id: UUID, *, unread_only: bool, limit: int, offset: int) -> tuple[list[Notification], int]:
         where = "recipient_id = %(id)s AND status = 'delivered'" + (" AND read_at IS NULL" if unread_only else "")
         params = {"id": user_id, "limit": limit, "offset": offset}

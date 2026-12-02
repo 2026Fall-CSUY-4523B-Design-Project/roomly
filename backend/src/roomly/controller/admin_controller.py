@@ -1,4 +1,4 @@
-"""Listing Administration use case (§8.1.2.4): /admin. Every route requires the administrator role.
+"""Listing Administration use case (UC-2): /admin. Every route requires the administrator role.
 
 Administrators have no route into group rooms: group endpoints check current membership and
 an administrator can never be a member (enforced in GroupService and by a database trigger).
