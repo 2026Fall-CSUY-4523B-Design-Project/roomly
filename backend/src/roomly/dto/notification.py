@@ -1,4 +1,4 @@
-"""DTOs for Notifications (§8.1.2.8, R-6)."""
+"""DTOs for Notifications (UC-6, R-6)."""
 
 import datetime as dt
 from typing import Annotated, Literal
@@ -38,7 +38,8 @@ class NotificationListDTO(DTO):
 
 
 class NotificationSettingsDTO(DTO):
-    """Which alerts a user receives and how (R-6). Quiet hours are local times, both or neither."""
+    """Which alerts a user receives and how (R-6). Quiet hours are UTC times (§16.6.3), both or neither;
+    the settings page converts them from the person's own time zone."""
 
     kinds: Annotated[list[NotificationKind], Distinct] = Field(default_factory=lambda: list(ALL_KINDS))
     email: StrictBool = True

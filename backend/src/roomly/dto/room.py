@@ -1,4 +1,4 @@
-"""DTOs for Group Discussion (§8.1.2.7, R-5)."""
+"""DTOs for Group Discussion (UC-5, R-5)."""
 
 import datetime as dt
 from typing import Annotated

@@ -1,4 +1,4 @@
-"""DTOs for Listing Submission and listing cards (§8.1.2.3, R-2.1, R-2.2).
+"""DTOs for Listing Submission and listing cards (UC-2, R-2.1, R-2.2).
 
 Every listing attribute that may be Unknown is ``X | None``; ``unknown`` names the ones that
 are, so the client labels them "Unknown" instead of guessing.

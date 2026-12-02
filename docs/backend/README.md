@@ -2,7 +2,7 @@
 
 The Roomly API: Python 3.14 on [FastAPI](https://fastapi.tiangolo.com/) (pydantic DTOs, served by
 uvicorn), with PostgreSQL as the primary database and SQLite as the fallback. It implements the API
-of the eight use cases of SSDS-001 v2.1 §8.1.2: 56 endpoints plus `/health`.
+of the six use cases of SSDS-001 v3.0 (UC-1 to UC-6): 60 endpoints plus `/health`.
 
 ```sh
 script/backend.sh dev       # serve on 127.0.0.1:8000, applying pending migrations first

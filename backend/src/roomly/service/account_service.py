@@ -206,7 +206,7 @@ class AccountService:
         return SessionDTO(token=token, expires_at=expires_at, user=UserDTO.from_entity(user))
 
     def delete_account(self, user: User, req: DeleteAccountRequest) -> None:
-        """R-1.4 / §8.1.2.1 alt. flows 2-3: blocked while the user owns a group with other members."""
+        """R-1.4 / UC-1 alt. flow 6: blocked while the user owns a group with other members."""
         if not password_matches(req.password, user.password_hash):
             raise Unauthorized("Invalid password.")
         with self.db.transaction() as tx:

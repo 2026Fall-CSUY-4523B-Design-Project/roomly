@@ -49,11 +49,15 @@ export function ComparisonProvider({ children }) {
 
 export const useComparison = () => useContext(ComparisonContext);
 
-// R-4: best/known flags come from the API; supplementary summary fields have no ranking.
+// R-4: best/known flags come from the API. The API now sends these rows itself; they are filled
+// from the listing summary only when an older response leaves them out.
 const SUMMARY_ROWS = [["bathrooms", "Bathrooms"], ["amenities", "Amenities"], ["availability", "Availability"]];
 
 export function comparisonRows(table) {
-  return [...table.rows, ...SUMMARY_ROWS.map(([key, label]) => ({ key, label, cells: table.listings.map((listing) => ({
-    listing_id: listing.id, known: listing[key] != null, value: listing[key], best: false,
-  })) }))];
+  const present = new Set(table.rows.map((row) => row.key));
+  return [...table.rows, ...SUMMARY_ROWS.filter(([key]) => !present.has(key)).map(([key, label]) => ({
+    key, label, cells: table.listings.map((listing) => ({
+      listing_id: listing.id, known: listing[key] != null, value: listing[key], best: false,
+    })),
+  }))];
 }

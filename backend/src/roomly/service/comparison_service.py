@@ -35,16 +35,24 @@ from roomly.service.listing_service import PRICE_PER_SQFT_FORMULA, price_per_sqf
 
 Direction = str | None
 
-# key, label, better direction, formula
+# key, label, better direction, formula. The price and unit groups are the snapshot of §16.6.3
+# (ComparisonListing.snapshot); price per sq ft and commute are derived and shown alongside.
 _ROWS: list[tuple[str, str, Direction, str | None]] = [
+    ("status", "Status", None, None),
     ("advertised_rent_cents", "Advertised monthly rent", "lower", None),
     ("net_effective_rent_cents", "Net-effective monthly rent", "lower", None),
     ("broker_fee_cents", "Broker fee", "lower", None),
+    ("monthly_fees_cents", "Other monthly fees", "lower", None),
     ("price_per_sqft_cents", "Price per sq ft", "lower", PRICE_PER_SQFT_FORMULA),
+    ("address_line", "Address", None, None),
+    ("unit", "Unit", None, None),
     ("borough", "Borough", None, None),
     ("bedrooms", "Bedrooms", None, None),
+    ("bathrooms", "Bathrooms", None, None),
     ("area_sqft", "Area (sq ft)", "higher", None),
     ("move_in_date", "Move-in date", None, None),
+    ("amenities", "Amenities", None, None),
+    ("availability", "Availability", None, None),
     ("commute", "Commute", None, None),
 ]
 _SNAPSHOT_FIELDS = [key for key, _, _, _ in _ROWS if key != "commute"]
@@ -102,7 +110,8 @@ def _changes(items: list[Any], listings: dict[UUID, Listing]) -> list[ListingCha
             changes.append(ListingChangeDTO(listing_id=item.listing_id, state="removed", changed_fields=[]))
             continue
         current = snapshot(listing)
-        changed = [key for key in _SNAPSHOT_FIELDS if item.snapshot.get(key) != current.get(key)]
+        # Only fields the snapshot holds: a comparison saved before a field was added is not "changed".
+        changed = [key for key in _SNAPSHOT_FIELDS if key in item.snapshot and item.snapshot[key] != current.get(key)]
         state: ChangeState = "changed" if changed else "unchanged"
         changes.append(ListingChangeDTO(listing_id=item.listing_id, state=state, changed_fields=changed))
     return changes

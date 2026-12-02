@@ -1,4 +1,4 @@
-"""DTOs for Group Management (§8.1.2.2, R-1.2, R-1.3)."""
+"""DTOs for Group Management (UC-1, R-1.2, R-1.3)."""
 
 import datetime as dt
 from typing import Literal

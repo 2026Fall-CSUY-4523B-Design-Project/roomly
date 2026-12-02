@@ -16,7 +16,7 @@ Run it on a build of the release candidate, record the results, and sign off bef
 
 ## 1. Scope
 
-The eight use cases of SSDS-001 §8.1.2 are in scope, plus the browser pages that expose them:
+The six use cases of SSDS-001 v3.0 (UC-1 to UC-6) are in scope, plus the browser pages that expose them:
 
 | Area | What the tester exercises |
 | --- | --- |
@@ -288,14 +288,14 @@ navigation, including horizontal table scrolling. Verify reload persistence and 
 
 | SSDS use case | Cases |
 | --- | --- |
-| §8.1.2.1 Login | UAT-AUTH-01 to 11, UAT-UI-01, UAT-UI-07 |
-| §8.1.2.2 Group Management | UAT-GRP-01 to 14, UAT-UI-04 |
-| §8.1.2.3 Listing Submission and cards | UAT-LST-01 to 08, UAT-UI-02 |
-| §8.1.2.4 Listing Administration | UAT-ADM-01 to 07 |
-| §8.1.2.5 Search and Ranking | UAT-SEA-01 to 09, UAT-UI-08 |
-| §8.1.2.6 Comparison | UAT-CMP-01 to 07, UAT-UI-03 |
-| §8.1.2.7 Group Discussion | UAT-ROOM-01 to 08 |
-| §8.1.2.8 Notifications | UAT-NOT-01 to 06, UAT-UI-05 |
+| UC-1 Login | UAT-AUTH-01 to 11, UAT-UI-01, UAT-UI-07 |
+| UC-1 Group Management | UAT-GRP-01 to 14, UAT-UI-04 |
+| UC-2 Listing Submission and cards | UAT-LST-01 to 08, UAT-UI-02 |
+| UC-2 Listing Administration | UAT-ADM-01 to 07 |
+| UC-3 Search and Ranking | UAT-SEA-01 to 09, UAT-UI-08 |
+| UC-4 Comparison | UAT-CMP-01 to 07, UAT-UI-03 |
+| UC-5 Group Discussion | UAT-ROOM-01 to 08 |
+| UC-6 Notifications | UAT-NOT-01 to 06, UAT-UI-05 |
 | Account deletion (R-1.4) | UAT-AUTH-09, UAT-AUTH-10 |
 | Administrator only (R-2.4) | UAT-ADM-01 |
 

@@ -87,17 +87,15 @@ class GroupService:
                                       expires_at=r.expires_at) for r in rows]
 
     def accept(self, user: User, invitation_id: UUID) -> GroupDetailDTO:
-        """§8.1.2.2 flow 3 and alt. flows 1-2: one membership per invitation, never past six."""
+        """UC-1 flow 3 and alt. flows 1-2: one membership per invitation, never past six."""
         now = _now()
         with self.db.transaction() as tx:
             invitation = InvitationMapper(tx).lock(invitation_id)
             if invitation is None or invitation.email != user.email:
                 raise NotFound("Invitation not found.")
             if invitation.status == "accepted":
-                group = GroupMapper(tx).find(invitation.group_id)
-                if group is None:
-                    raise NotFound("Group not found.")
-                return self._detail(tx, group, user.id)
+                # UC-1 alt. flow 1: an invitation is used once.
+                raise Conflict("This invitation was already accepted.")
             if invitation.status != "pending":
                 raise Conflict("This invitation was declined.")
             if invitation.expires_at <= now:

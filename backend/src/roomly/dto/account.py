@@ -1,4 +1,4 @@
-"""DTOs for Login (§8.1.2.1, R-1.1, R-1.4)."""
+"""DTOs for Login (UC-1, R-1.1, R-1.4)."""
 
 import datetime as dt
 from typing import Annotated

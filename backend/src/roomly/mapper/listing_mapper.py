@@ -251,12 +251,15 @@ class PriceHistoryMapper(Mapper):
 
 
 class DuplicateMapper(Mapper):
-    def insert(self, record_a_id: UUID, record_b_id: UUID, confidence: float) -> DuplicateCandidate:
+    def insert(self, record_a_id: UUID, record_b_id: UUID, confidence: float,
+               status: str = "queued") -> DuplicateCandidate:
+        """``status`` is queued for review, or merged for a confirmed match merged automatically."""
         sql = f"""
-            INSERT INTO duplicate_candidate (record_a_id, record_b_id, confidence)
-            VALUES (%(a)s, %(b)s, %(confidence)s)
+            INSERT INTO duplicate_candidate (record_a_id, record_b_id, confidence, status, reviewed_at)
+            VALUES (%(a)s, %(b)s, %(confidence)s, %(status)s, CASE WHEN %(status)s = 'queued' THEN NULL ELSE now() END)
             RETURNING {_CANDIDATE}"""
-        candidate = self._one(DuplicateCandidate, sql, {"a": record_a_id, "b": record_b_id, "confidence": confidence})
+        candidate = self._one(DuplicateCandidate, sql, {"a": record_a_id, "b": record_b_id,
+                                                         "confidence": confidence, "status": status})
         assert candidate is not None
         return candidate
 
