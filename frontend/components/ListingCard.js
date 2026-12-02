@@ -7,6 +7,7 @@ import {
   formatArea,
   formatBathrooms,
   formatBedrooms,
+  formatCommute,
   formatDate,
   formatRent,
 } from "@/lib/format";
@@ -42,6 +43,11 @@ export default function ListingCard({ listing, children }) {
       </p>
       <p className="muted">Move-in: {formatDate(listing.move_in_date)}</p>
 
+      {listing.commutes?.length > 0 && (
+        <ul className="commutes" aria-label="Commute estimates">
+          {listing.commutes.map((c) => <li key={c.destination_id}>{formatCommute(c)}</li>)}
+        </ul>
+      )}
       {listing.amenities.length > 0 && (
         <ul className="amenities">
           {listing.amenities.map((a) => (

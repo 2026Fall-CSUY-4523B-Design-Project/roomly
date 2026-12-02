@@ -6,10 +6,12 @@ import SaveComparison from "@/components/SaveComparison";
 import GroupPicker from "@/components/GroupPicker";
 import Header from "@/components/Header";
 import { previewComparison } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { comparisonRows, comparisonTitle, useComparison } from "@/lib/comparison";
 import { UNKNOWN, formatListingValue } from "@/lib/format";
 
-const cellText = (row, cell) => cell?.known && cell.value != null ? formatListingValue(row.key, cell.value) : UNKNOWN;
+const cellText = (row, cell) => (cell?.known && cell.value != null ? formatListingValue(row.key, cell.value) : UNKNOWN)
+  + (cell?.note ? ` (${cell.note})` : "");
 
 function SelectionList({ items, missingId, onRemove }) {
   return <ul className="comparison-state-list">{items.map((item) => <li key={item.id}>
@@ -22,6 +24,7 @@ function SelectionList({ items, missingId, onRemove }) {
 
 export default function Compare() {
   const { selected, ready, remove } = useComparison();
+  const { user, loading: authLoading, authenticatedRequest } = useAuth();
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const [onlyDifferences, setOnlyDifferences] = useState(false);
@@ -30,17 +33,17 @@ export default function Compare() {
 
   useEffect(() => {
     const ids = JSON.parse(selectionKey);
-    if (!ready || ids.length < 2) return;
+    if (!ready || authLoading || ids.length < 2) return;
     let cancelled = false;
     // Keep the previous table on screen while refreshing; only clear a stale error.
     setResult((previous) => previous?.error ? null : previous);
-    previewComparison(ids).then((table) => {
+    previewComparison(ids, user ? authenticatedRequest : null).then((table) => {
       if (!cancelled) setResult({ key: selectionKey, table });
     }).catch((error) => {
       if (!cancelled) setResult({ key: selectionKey, error });
     });
     return () => { cancelled = true; };
-  }, [ready, selectionKey, attempt]);
+  }, [ready, selectionKey, attempt, authLoading, user, authenticatedRequest]);
 
   const ids = selected.map((item) => item.id);
   const refreshing = result?.key !== selectionKey;

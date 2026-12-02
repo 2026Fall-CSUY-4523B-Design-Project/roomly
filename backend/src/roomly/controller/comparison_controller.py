@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
-from roomly.controller.base import CurrentUser, Svc
+from roomly.controller.base import GUEST_OR_BEARER, CurrentUser, OptionalUser, Svc
 from roomly.dto.comparison import (
     ComparisonDTO,
     ComparisonSummaryDTO,
@@ -17,9 +17,9 @@ from roomly.dto.comparison import (
 router = APIRouter(tags=["comparisons"])
 
 
-@router.post("/comparisons/preview", summary="Compare 2-4 listings without saving (guests allowed)")
-def preview(req: PreviewRequest, svc: Svc) -> ComparisonTableDTO:
-    return svc.comparison.preview(req)
+@router.post("/comparisons/preview", summary="Compare 2-4 listings without saving (guests allowed)", openapi_extra=GUEST_OR_BEARER)
+def preview(req: PreviewRequest, user: OptionalUser, svc: Svc) -> ComparisonTableDTO:
+    return svc.comparison.preview(req, user)
 
 
 @router.post("/comparisons", status_code=201, summary="Save a comparison, optionally shared to a group")

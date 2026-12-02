@@ -173,12 +173,15 @@ class RankingService:
     def fit_matrix(
         self, listings: Sequence[Listing], members: Sequence[MemberPreferences],
         commute_minutes: Mapping[UUID, float | None] | None = None,
+        member_commutes: Mapping[UUID, Mapping[UUID, float | None]] | None = None,
     ) -> dict[UUID, list[MemberFit]]:
-        """How well each listing fits each member's stated preferences: listing id → one fit per member."""
+        """How well each listing fits each member's stated preferences: listing id → one fit per member.
+        ``member_commutes`` gives each member's own commute minutes (member id → listing id → minutes)."""
         matrix: dict[UUID, list[MemberFit]] = {listing.id: [] for listing in listings}
         for member in members:
             _, targets = split_preferences(member.preferences)
-            explained = self.explain(listings, effective_weights(member.preferences), targets, commute_minutes)
+            commute = (member_commutes or {}).get(member.user_id, commute_minutes)
+            explained = self.explain(listings, effective_weights(member.preferences), targets, commute)
             stated = bool(split_preferences(member.preferences)[0] or targets)
             for listing in listings:
                 matrix[listing.id].append(MemberFit(member.user_id, member.display_name, stated, explained[listing.id]))

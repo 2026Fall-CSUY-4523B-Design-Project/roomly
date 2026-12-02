@@ -15,6 +15,7 @@ from pydantic import (
 )
 
 from roomly.dto.base import DTO, Distinct
+from roomly.dto.common import Page
 from roomly.dto.listing import Borough, ListingSummaryDTO
 from roomly.entity import CommuteDestination, Listing, SavedSearch
 
@@ -93,6 +94,8 @@ class SearchCriteria(DTO):
     move_in_to: dt.date | None = None
     amenities: Annotated[list[str], Distinct] = Field(default_factory=list, max_length=20)
     no_broker_fee: StrictBool = False
+    # UC-3 basic 1: commute limit in minutes, to every one of the caller's commute destinations
+    max_commute_minutes: StrictInt | None = Field(default=None, ge=1, le=240)
     # map viewport: give all four or none
     south: StrictFloat | None = Field(default=None, ge=-90, le=90)
     west: StrictFloat | None = Field(default=None, ge=-180, le=180)
@@ -122,6 +125,19 @@ def _ranking_attributes[T](values: dict[str, T]) -> dict[str, T]:
 Weight = Annotated[StrictFloat, Field(ge=0, le=MAX_WEIGHT)]
 # SavedSearch.weights: ranking attribute → weight (R-3.3)
 Weights = Annotated[dict[str, Weight], AfterValidator(_ranking_attributes)]
+
+
+class CommuteEstimateDTO(DTO):
+    """R-3.5: an estimate always names its destination and travel mode.
+
+    ``status`` is ``estimate`` (from the routing service), ``approx`` (a rough estimate after the
+    3-second limit), ``unavailable`` (routing service down) or ``unknown`` (no coordinates)."""
+
+    destination_id: UUID
+    label: str
+    mode: str
+    minutes: int | None
+    status: Literal["estimate", "approx", "unavailable", "unknown"]
 
 
 class SavedSearchRequest(DTO):
@@ -221,6 +237,18 @@ class RankedListingDTO(ListingSummaryDTO):
         summary = ListingSummaryDTO.from_entity(listing)
         return cls(**summary.model_dump(), ranking=None if ranking is None else RankingDTO.from_ranking(ranking),
                    fit=None if fit is None else [MemberFitDTO.from_fit(f) for f in fit])
+
+
+class SearchResultDTO(RankedListingDTO):
+    """A ranked search result with its commute to each of the caller's destinations (none for guests, R-3.5)."""
+
+    commutes: list[CommuteEstimateDTO] = Field(default_factory=list)
+
+
+class SearchPageDTO(Page[SearchResultDTO]):
+    """One page of search results, with notes such as an unavailable routing service."""
+
+    notes: list[str] = Field(default_factory=list)
 
 
 class SavedSearchDTO(DTO):

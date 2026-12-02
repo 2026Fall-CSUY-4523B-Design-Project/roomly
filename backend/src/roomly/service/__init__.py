@@ -15,6 +15,7 @@ from roomly.service.listing_service import ListingService
 from roomly.service.mailer import Mailer
 from roomly.service.notification_service import NotificationService
 from roomly.service.room_service import RoomService
+from roomly.service.routing import CommuteEstimator, RoutingClient, RoutingSimulator
 from roomly.service.search_service import SearchService
 
 
@@ -30,14 +31,15 @@ class Services:
     notification: NotificationService
 
     @classmethod
-    def build(cls, db: Database, mailer: Mailer | None = None) -> Services:
+    def build(cls, db: Database, mailer: Mailer | None = None, routing: RoutingClient | None = None) -> Services:
+        commutes = CommuteEstimator(routing or RoutingSimulator())
         return cls(
             account=AccountService(db, mailer),
             group=GroupService(db),
             listing=ListingService(db),
             admin=AdminService(db),
-            search=SearchService(db),
-            comparison=ComparisonService(db),
+            search=SearchService(db, commutes),
+            comparison=ComparisonService(db, commutes),
             room=RoomService(db),
             notification=NotificationService(db),
         )
