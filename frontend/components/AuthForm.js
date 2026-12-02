@@ -31,7 +31,7 @@ export default function AuthForm({ signUp = false }) {
       } else {
         await signIn("/auth/sign-in", body);
         const next = router.query.next;
-        const allowed = typeof next === "string" && /^\/(?:compare|comparisons(?:\/[a-f0-9-]+)?|notifications(?:\/preferences)?)$/.test(next);
+        const allowed = typeof next === "string" && /^\/(?:compare|comparisons(?:\/[a-f0-9-]+)?|notifications(?:\/preferences)?|ranking-preferences)$/.test(next);
         await router.replace(allowed ? next : "/");
         left = true;
       }

@@ -12,7 +12,8 @@ import {
 } from "@/lib/format";
 
 // One search result (ListingSummaryDTO). Unknown values are labeled, synthetic data and source conflicts are flagged.
-export default function ListingCard({ listing }) {
+// `children` (the ranking breakdown on search results) sits above the footer.
+export default function ListingCard({ listing, children }) {
   const title = listing.title || listing.address_line || "Untitled listing";
   const address = [listing.address_line, listing.unit && `Unit ${listing.unit}`].filter(Boolean).join(", ");
 
@@ -48,6 +49,7 @@ export default function ListingCard({ listing }) {
           ))}
         </ul>
       )}
+      {children}
       <div className="listing-card-footer">
         <CompareButton listing={listing} />
         <span className="listing-card-cta" aria-hidden="true">View details →</span>
