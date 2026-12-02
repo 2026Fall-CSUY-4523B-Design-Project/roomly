@@ -8,7 +8,7 @@ plain ``def``: FastAPI runs them in its thread pool, because the database driver
 
 from typing import Annotated, Any
 
-from fastapi import Depends, Query, Request
+from fastapi import Depends, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ValidationError
@@ -34,9 +34,21 @@ def current_user(request: Request, token: Annotated[str, Depends(bearer_token)])
     return services(request).account.authenticate(token)
 
 
+def optional_user(
+    request: Request, authorization: Annotated[str | None, Header(include_in_schema=False)] = None,
+) -> User | None:
+    """The caller on a guest route: None without a bearer token; a token that is not a live session
+    is still a 401. The route documents ``security: [{}, {bearerAuth: []}]`` itself."""
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return None
+    return services(request).account.authenticate(token.strip())
+
+
 Svc = Annotated[Services, Depends(services)]
 Token = Annotated[str, Depends(bearer_token)]
 CurrentUser = Annotated[User, Depends(current_user)]
+OptionalUser = Annotated[User | None, Depends(optional_user)]
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE)]
 Offset = Annotated[int, Query(ge=0)]
 
