@@ -32,6 +32,7 @@ export default function Header() {
         <Link href="/notifications">
           <a>Notifications</a>
         </Link>
+        {user?.role === "admin" && <Link href="/admin"><a>Admin</a></Link>}
         {loading ? <span role="status">Checking session…</span> : user ? <>
           <span>{user.display_name || user.email}</span>
           <button className="button secondary" onClick={leave} disabled={pending}>{pending ? "Signing out…" : "Sign out"}</button>
