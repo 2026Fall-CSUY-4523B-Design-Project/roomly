@@ -19,6 +19,7 @@ from roomly.service import Services
 MAX_PAGE = 100
 
 _bearer = HTTPBearer(scheme_name="bearerAuth")   # 401 + WWW-Authenticate: Bearer without a token
+_optional_bearer = HTTPBearer(scheme_name="bearerAuth", auto_error=False)
 
 
 def services(request: Request) -> Services:
@@ -34,9 +35,18 @@ def current_user(request: Request, token: Annotated[str, Depends(bearer_token)])
     return services(request).account.authenticate(token)
 
 
+def optional_user(request: Request,
+                  credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_optional_bearer)]) -> User | None:
+    """Guests are allowed; a token that is sent must still be valid (401 otherwise)."""
+    return None if credentials is None else services(request).account.authenticate(credentials.credentials)
+
+
 Svc = Annotated[Services, Depends(services)]
 Token = Annotated[str, Depends(bearer_token)]
 CurrentUser = Annotated[User, Depends(current_user)]
+MaybeUser = Annotated[User | None, Depends(optional_user)]
+# OpenAPI for routes that take MaybeUser: no credentials, or a bearer token.
+GUEST_OR_BEARER = {"security": [{}, {"bearerAuth": []}]}
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE)]
 Offset = Annotated[int, Query(ge=0)]
 

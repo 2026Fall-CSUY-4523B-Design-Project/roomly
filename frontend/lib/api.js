@@ -5,7 +5,7 @@ async function get(path, params) {
   return res.json();
 }
 
-export function searchListings(filters = {}, { sort = "newest", limit = 20, offset = 0 } = {}) {
+export function searchQuery(filters = {}, { sort = "newest", limit = 20, offset = 0 } = {}) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
     if (value === null || value === undefined || value === "") continue;
@@ -15,7 +15,13 @@ export function searchListings(filters = {}, { sort = "newest", limit = 20, offs
   params.set("sort", sort);
   params.set("limit", limit);
   params.set("offset", offset);
-  return get("/search", params);
+  return params;
+}
+
+// Guests search anonymously; a signed-in caller passes `request` so results carry their commutes (R-3.5).
+export function searchListings(filters = {}, options = {}, request = null) {
+  const params = searchQuery(filters, options);
+  return request ? request(`/search?${params}`) : get("/search", params);
 }
 
 export async function accountRequest(path, { method = "GET", body, token } = {}) {
@@ -58,5 +64,7 @@ export const forgotPassword = (email) => accountRequest("/auth/forgot-password",
 export const resetPassword = (token, password) =>
   accountRequest("/auth/reset-password", { method: "POST", body: { token, password } });
 
-export const previewComparison = (listingIds) =>
-  accountRequest("/comparisons/preview", { method: "POST", body: { listing_ids: listingIds } });
+// Signed in, pass `request` so the table carries the caller's commute rows (one per destination).
+export const previewComparison = (listingIds, request = null) => request
+  ? request("/comparisons/preview", { method: "POST", body: { listing_ids: listingIds } })
+  : accountRequest("/comparisons/preview", { method: "POST", body: { listing_ids: listingIds } });

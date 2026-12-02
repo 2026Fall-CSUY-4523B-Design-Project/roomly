@@ -582,3 +582,13 @@ body { padding-bottom: var(--comparison-bar-height, 0px); }
 .filters .filter-actions .button:first-child { flex: 1; }
 .save-prompt { margin-top: 24px; padding: 12px 14px; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); font-size: .9rem; }
 .save-prompt a { color: var(--accent); font-weight: 600; }
+
+/* Commute (R-3.5) */
+.commutes { list-style: none; padding: 0; margin: 8px 0; font-size: 14px; color: #333; }
+.commutes li { margin: 2px 0; }
+.commute-list ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.commute-list li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.commute-list p { margin: 2px 0 0; }
+.commute-form { margin-top: 16px; }
+.commute-form fieldset { display: grid; gap: 12px; border: 0; padding: 0; margin: 0; }
+.commute-form .row { display: flex; gap: 12px; }
