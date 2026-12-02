@@ -8,14 +8,15 @@ from roomly.db import Tx
 from roomly.entity import Group, Message
 from roomly.mapper.notification_mapper import NotificationMapper
 
-TITLE_LIMIT = 200   # notification.title; a private message body is never copied in full
+TITLE_LIMIT = 200   # notification.title
 
 
 def notify_message(tx: Tx, group: Group, message: Message, author_name: str) -> None:
     """Alert every other current member who accepts message alerts."""
     if message.author_id is None:
         return
-    title = f"{author_name} in {group.name}: {message.body}"[:TITLE_LIMIT]
+    # The body stays in the room: a title (and the email built from it, IF-12) never carries it.
+    title = f"New message from {author_name} in {group.name}"[:TITLE_LIMIT]
     for recipient in NotificationMapper(tx).group_recipients(group.id, message.author_id):
         if "message" not in recipient.notify_kinds:
             continue

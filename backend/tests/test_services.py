@@ -324,7 +324,8 @@ def test_room_messages_reactions_polls_and_notifications(db, client):
     inbox = client.get("/notifications", headers=member_headers).json()
     assert (inbox["total"], inbox["unread"]) == (1, 1)
     assert inbox["items"][0]["kind"] == "message"
-    read = client.post(f"/notifications/{inbox['items'][0]['id']}/read", headers=member_headers)
+    assert "Tour on Saturday?" not in inbox["items"][0]["title"]   # the body never leaves the room
+    read =client.post(f"/notifications/{inbox['items'][0]['id']}/read", headers=member_headers)
     assert read.status_code == 200 and read.json()["read"] is True
     assert client.get("/notifications", headers=member_headers).json()["unread"] == 0
     assert client.get("/notifications", headers=outsider_headers).json()["total"] == 0
