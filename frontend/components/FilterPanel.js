@@ -6,7 +6,7 @@ const number = value => value === "" ? null : Number(value);
 const dollars = cents => cents == null ? "" : String(cents / 100);
 const cents = value => value === "" ? null : Math.round(Number(value) * 100);
 
-export default function FilterPanel({ initial, onApply, onReset }) {
+export default function FilterPanel({ initial, onApply, onReset, signedIn = false }) {
   const [draft, setDraft] = useState(() => ({
     ...initial, minRent: dollars(initial.min_rent_cents), maxRent: dollars(initial.max_rent_cents),
     boroughs: initial.boroughs || [], amenities: initial.amenities || [],
@@ -32,6 +32,7 @@ export default function FilterPanel({ initial, onApply, onReset }) {
       ...criteria, min_rent_cents: cents(minRent), max_rent_cents: cents(maxRent),
       min_bedrooms: number(criteria.min_bedrooms ?? ""), max_bedrooms: number(criteria.max_bedrooms ?? ""),
       min_area_sqft: number(criteria.min_area_sqft ?? ""),
+      max_commute_minutes: number(criteria.max_commute_minutes ?? ""),
       move_in_from: criteria.move_in_from || null, move_in_to: criteria.move_in_to || null,
     });
   }
@@ -54,6 +55,9 @@ export default function FilterPanel({ initial, onApply, onReset }) {
     <fieldset><legend>Minimum area</legend>
       <input type="number" min="1" aria-label="Minimum area in square feet" placeholder="sq ft"
         value={draft.min_area_sqft ?? ""} onChange={e => set("min_area_sqft", e.target.value)} /></fieldset>
+    {signedIn && <fieldset><legend>Commute limit</legend>
+      <input type="number" min="1" max="240" aria-label="Maximum commute in minutes" placeholder="minutes, to each destination"
+        value={draft.max_commute_minutes ?? ""} onChange={e => set("max_commute_minutes", e.target.value)} /></fieldset>}
     <fieldset className="date-range"><legend>Move-in date</legend>
       <label>From <input type="date" max={draft.move_in_to || undefined} value={draft.move_in_from || ""} onChange={e => set("move_in_from", e.target.value)} /></label>
       <label>Through <input type="date" min={draft.move_in_from || undefined} value={draft.move_in_to || ""} onChange={e => set("move_in_to", e.target.value)} /></label>

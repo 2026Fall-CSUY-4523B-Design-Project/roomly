@@ -29,7 +29,7 @@ export default function SavedComparisonTable({ comparison, standalone = false })
             const known = cell?.known && cell.value != null;
             const best = known && cell.best;
             return <td key={item.id} className={best ? "comparison-best" : undefined}>
-              {known ? formatListingValue(row.key, cell.value) : UNKNOWN}
+              {known ? formatListingValue(row.key, cell.value) : UNKNOWN}{cell?.note && ` (${cell.note})`}
               {best && <span className="comparison-best-label">Best</span>}
             </td>;
           })}</tr>)}</tbody>

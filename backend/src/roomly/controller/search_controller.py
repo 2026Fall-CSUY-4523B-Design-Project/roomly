@@ -6,24 +6,32 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from roomly.controller.base import CurrentUser, Limit, Offset, Svc, from_query
-from roomly.dto.common import Page
-from roomly.dto.listing import ListingSummaryDTO
+from roomly.controller.base import (
+    GUEST_OR_BEARER,
+    CurrentUser,
+    Limit,
+    MaybeUser,
+    Offset,
+    Svc,
+    from_query,
+)
 from roomly.dto.search import (
     CommuteDestinationDTO,
     CommuteDestinationRequest,
     SavedSearchDTO,
     SavedSearchRequest,
     SearchCriteria,
+    SearchPageDTO,
     SortOrder,
 )
 
 router = APIRouter(tags=["search"])
 
 
-@router.get("/search", summary="Search listings by hard constraints (guests allowed)")
+@router.get("/search", summary="Search listings by hard constraints (guests allowed)", openapi_extra=GUEST_OR_BEARER)
 def search(
     svc: Svc,
+    user: MaybeUser,
     min_rent_cents: int | None = None,
     max_rent_cents: int | None = None,
     borough: Annotated[list[str] | None, Query()] = None,
@@ -34,6 +42,7 @@ def search(
     move_in_to: dt.date | None = None,
     amenity: Annotated[list[str] | None, Query()] = None,
     no_broker_fee: bool = False,
+    max_commute_minutes: int | None = None,
     south: float | None = None,
     west: float | None = None,
     north: float | None = None,
@@ -41,16 +50,18 @@ def search(
     sort: SortOrder = "newest",
     limit: Limit = 20,
     offset: Offset = 0,
-) -> Page[ListingSummaryDTO]:
+) -> SearchPageDTO:
     """Repeat ``borough`` and ``amenity`` for several values. A listing whose value is Unknown
-    fails any active constraint on that value; listings without coordinates fail a viewport."""
+    fails any active constraint on that value; listings without coordinates fail a viewport.
+    Signed in, each result carries its commute to your destinations, and ``max_commute_minutes``
+    keeps listings within that many minutes of every destination."""
     criteria = from_query(SearchCriteria, {
         "min_rent_cents": min_rent_cents, "max_rent_cents": max_rent_cents, "boroughs": borough or [],
         "min_bedrooms": min_bedrooms, "max_bedrooms": max_bedrooms, "min_area_sqft": min_area_sqft,
         "move_in_from": move_in_from, "move_in_to": move_in_to, "amenities": amenity or [],
-        "no_broker_fee": no_broker_fee, "south": south, "west": west, "north": north, "east": east,
+        "no_broker_fee": no_broker_fee, "max_commute_minutes": max_commute_minutes, "south": south, "west": west, "north": north, "east": east,
     })
-    return svc.search.search(criteria, sort, limit, offset)
+    return svc.search.search(criteria, sort, limit, offset, user)
 
 
 @router.get("/saved-searches", summary="Your saved searches")
@@ -65,7 +76,7 @@ def save_search(req: SavedSearchRequest, user: CurrentUser, svc: Svc) -> SavedSe
 
 @router.get("/saved-searches/{search_id}/results", summary="Re-run a saved search")
 def run_saved_search(search_id: UUID, user: CurrentUser, svc: Svc, sort: SortOrder = "newest", limit: Limit = 20,
-                     offset: Offset = 0) -> Page[ListingSummaryDTO]:
+                     offset: Offset = 0) -> SearchPageDTO:
     return svc.search.run_saved(user, search_id, sort, limit, offset)
 
 

@@ -56,7 +56,8 @@ function Search({ user }) {
     const { boroughs, amenities, ...other } = filters;
     const resultPage = saved
       ? authenticatedRequest(`/saved-searches/${saved.id}/results?sort=${sort}&limit=${PAGE_SIZE}&offset=${offset}`)
-      : searchListings({ ...other, borough: boroughs, amenity: amenities }, { sort, limit: PAGE_SIZE, offset });
+      : searchListings({ ...other, borough: boroughs, amenity: amenities }, { sort, limit: PAGE_SIZE, offset },
+        user ? authenticatedRequest : null);
     resultPage
       .then((result) => {
         if (cancelled) return;
@@ -80,7 +81,7 @@ function Search({ user }) {
     return () => {
       cancelled = true;
     };
-  }, [filters, sort, offset, saved, authenticatedRequest, revision, retry, loading]);
+  }, [filters, sort, offset, saved, authenticatedRequest, revision, retry, loading, user]);
 
   return (
     <>
@@ -92,7 +93,8 @@ function Search({ user }) {
       <main className="dashboard">
         <aside>
           <h2>Filters</h2>
-          <FilterPanel key={revision} initial={filters} onApply={apply} onReset={() => apply({})} />
+          <FilterPanel key={revision} initial={filters} onApply={apply} onReset={() => apply({})} signedIn={!!user} />
+          {user && <p className="muted"><Link href="/commute-destinations"><a>Commute destinations</a></Link> set the travel times shown on each listing.</p>}
           {user ? <SavedSearches criteria={filters} activeId={saved?.id} onOpen={item => apply(item.criteria, item)}
             onDelete={id => { if (saved?.id === id) setSaved(null); }} /> :
             !loading && <p className="save-prompt"><Link href="/sign-in"><a>Sign in</a></Link> to save searches and get alerts for new matches.</p>}
@@ -100,6 +102,7 @@ function Search({ user }) {
 
         <section aria-labelledby="results-heading" ref={resultsTop} className="results">
           {notice && <p role="status" className="muted">{notice}</p>}
+          {status === "ready" && page.notes?.map(note => <p key={note} role="status" className="muted">{note}</p>)}
           {saved && <p>Saved search · <strong>{saved.name}</strong></p>}
           <div className="results-bar">
             <h2 id="results-heading">
