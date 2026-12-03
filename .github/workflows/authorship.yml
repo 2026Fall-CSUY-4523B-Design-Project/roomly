@@ -1,0 +1,57 @@
+name: Authorship
+
+# Course rule: commits are written by the people on the team. A pull request whose commits are
+# signed off, co-authored or authored by a coding agent is closed instead of reviewed.
+# pull_request_target so the token can close and label pull requests from forks; nothing from the
+# pull request is checked out or executed, only its commit metadata is read through the API.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  commits:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      AGENTS: '\b(claude|anthropic|chatgpt|openai|codex|gemini|copilot|cursor|cursoragent|aider|windsurf|codeium|opencode|devin-ai|google-labs-jules|amazon q|sweep ai|coding agent)\b'
+    steps:
+      - name: Look for agent trailers and authors
+        id: scan
+        run: |
+          set -euo pipefail
+          gh api "repos/${GH_REPO}/pulls/${PR}/commits" --paginate --jq '
+            .[] | .sha[0:7] as $sha
+            | ( "Author: \(.commit.author.name) <\(.commit.author.email)>",
+                "Committer: \(.commit.committer.name) <\(.commit.committer.email)>",
+                (.commit.message | split("\n")[]
+                  | select(test("^\\s*(co-authored-by|signed-off-by|generated (with|by))\\b"; "i"))) )
+            | select(test(env.AGENTS; "i"))
+            | "\($sha)  \(.)"' > hits.txt
+          echo "scanned pull request #${PR}: $(wc -l < hits.txt) matching line(s)"
+          cat hits.txt
+          if [ -s hits.txt ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Close the pull request
+        if: steps.scan.outputs.found == 'true'
+        run: |
+          set -euo pipefail
+          {
+            echo "This pull request contains AI: the commits below are authored, co-authored or signed off by a coding agent, which this course does not allow."
+            echo
+            echo '```'
+            cat hits.txt
+            echo '```'
+            echo
+            echo "Closing as wontfix. Rewrite the commits under your own name and open a new pull request."
+          } > comment.md
+          gh label create wontfix --color ffffff --description "This will not be worked on" 2>/dev/null || true
+          gh pr edit "$PR" --add-label wontfix
+          gh pr close "$PR" --comment "$(cat comment.md)"
+          exit 1
