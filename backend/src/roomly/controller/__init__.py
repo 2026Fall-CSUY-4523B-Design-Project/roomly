@@ -1,4 +1,4 @@
-"""Controllers: one APIRouter per use case of SSDS §8.1.2, registered in this order."""
+"""Controllers: one APIRouter per area of SSDS UC-1 to UC-6, registered in this order."""
 
 from roomly.controller import (
     account_controller,

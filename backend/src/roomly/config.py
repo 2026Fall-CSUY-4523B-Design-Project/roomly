@@ -24,6 +24,7 @@ class Settings:
     mail_url: str | None = None
     mail_secret: str | None = field(default=None, repr=False)
     app_url: str = "http://localhost:3000"   # where the log mailer says the links point
+    routing: str = "normal"              # RoutingSimulator mode (IF-11): normal, slow or outage
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> Settings:
@@ -40,6 +41,7 @@ class Settings:
             database_url=environ["DATABASE_URL"] if prod else environ.get("DATABASE_URL", _DEV_DATABASE_URL),
             migrations_dir=Path(environ.get("ROOMLY_MIGRATIONS_DIR", _REPO_MIGRATIONS)),
             sqlite_fallback=_fallback(environ.get("ROOMLY_SQLITE_FALLBACK"), prod),
+            routing=environ.get("ROOMLY_ROUTING", "normal"),
             **_mail(environ, prod),
         )
 

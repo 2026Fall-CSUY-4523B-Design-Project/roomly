@@ -34,6 +34,19 @@ def test_migrations_are_idempotent(db: Database) -> None:
     assert db.migrate(MIGRATIONS) == []
 
 
+def test_trigger_names_follow_table_11_2(db: Database) -> None:
+    with db.transaction() as tx:
+        if db.dialect == "postgres":
+            rows = tx.rows("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal")
+        else:
+            rows = tx.rows("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+    names = {row[0] for row in rows}
+    assert {"group_membership_max_six", "group_membership_eligible", "commute_destination_max_three",
+            "poll_vote_poll_open"} <= names
+    assert not names & {"group_membership_check", "commute_destination_limit", "poll_vote_open",
+                        "poll_vote_open_insert", "poll_vote_open_update"}
+
+
 def test_group_has_at_most_six_current_members(db: Database) -> None:
     with db.transaction() as tx:
         group = _group(tx)

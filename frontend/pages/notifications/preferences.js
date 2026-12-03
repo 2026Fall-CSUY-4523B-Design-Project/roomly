@@ -4,6 +4,20 @@ import { Feedback, useGroupData } from "@/components/GroupWorkspace";
 
 const path = "/me/notification-settings";
 const load = request => request(path);
+// Quiet hours are stored in UTC (SSDS §16.6.3); people pick them in their own time zone.
+const pad = n => String(n).padStart(2, "0");
+function shiftTime(value, toUtc) {
+  if (!value) return null;
+  const [hours, minutes] = value.split(":").map(Number);
+  const day = new Date();
+  if (toUtc) {
+    day.setHours(hours, minutes, 0, 0);
+    return `${pad(day.getUTCHours())}:${pad(day.getUTCMinutes())}`;
+  }
+  day.setUTCHours(hours, minutes, 0, 0);
+  return `${pad(day.getHours())}:${pad(day.getMinutes())}`;
+}
+
 const kinds = { new_match: "New saved-search matches", price_change: "Price changes", removed: "Listing removals", message: "Group messages" };
 
 function Preferences() {
@@ -16,7 +30,7 @@ function Preferences() {
     const data = new FormData(event.currentTarget);
     const body = {
       kinds: data.getAll("kind"), email: data.has("email"), digest: data.has("digest"),
-      quiet_start: data.get("start") || null, quiet_end: data.get("end") || null,
+      quiet_start: shiftTime(data.get("start"), true), quiet_end: shiftTime(data.get("end"), true),
     };
     setSaved(false);
     if (!body.quiet_start !== !body.quiet_end) {
@@ -37,13 +51,13 @@ function Preferences() {
       <fieldset disabled={state.pending}><legend>Delivery preferences</legend>
         <label><input type="checkbox" name="email" defaultChecked={settings.email} /> Email alerts</label>
         <label><input type="checkbox" name="digest" defaultChecked={settings.digest} /> Digest</label>
-        <p className="muted field-note">Email and digest delivery are coming soon. Your choices are saved now and take effect when they launch.</p>
+        <p className="muted field-note">With digest on, group message alerts are held and arrive together the next time you open your inbox. Email delivery is coming soon.</p>
       </fieldset>
       <fieldset disabled={state.pending}><legend>Quiet hours</legend>
-        <p className="muted field-note">Alert emails hold off during these local times. Set both, or leave both empty.</p>
+        <p className="muted field-note">Group message alerts are held during these hours, in your local time, and arrive together afterwards. Set both, or leave both empty.</p>
         <div className="quiet-hours">
-          <label>From <input type="time" step="any" name="start" defaultValue={settings.quiet_start || ""} /></label>
-          <label>Until <input type="time" step="any" name="end" defaultValue={settings.quiet_end || ""} /></label>
+          <label>From <input type="time" name="start" defaultValue={shiftTime(settings.quiet_start, false) || ""} /></label>
+          <label>Until <input type="time" name="end" defaultValue={shiftTime(settings.quiet_end, false) || ""} /></label>
         </div>
       </fieldset>
       {problem && <p role="alert" className="error">{problem}</p>}

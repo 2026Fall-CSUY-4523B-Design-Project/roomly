@@ -100,8 +100,8 @@ def test_group_invitation_lifecycle_and_ownership(client):
     assert joined.status_code == 201
     assert joined.json()["my_role"] == "member"
     assert {m["user"]["name"] for m in joined.json()["members"]} == {"owner@", "member"}
-    # Accepting again is idempotent; the membership is not duplicated.
-    assert client.post(f"/invitations/{pending['id']}/accept", headers=member_headers).status_code == 201
+    # UC-1 alt. 1: accepting again is refused, and the membership is not duplicated.
+    assert client.post(f"/invitations/{pending['id']}/accept", headers=member_headers).status_code == 409
     assert len(client.get(f"/groups/{crew['id']}", headers=owner_headers).json()["members"]) == 2
 
     # An owner cannot leave while others remain, and only the owner removes people.
@@ -205,6 +205,8 @@ def test_duplicate_submission_and_admin_review(client, db):
     queue = client.get("/admin/duplicates", headers=headers).json()
     assert (queue["total"], queue["items"][0]["status"]) == (1, "queued")
     candidate = queue["items"][0]
+    # Named unit, bedrooms and area agree, bathrooms do not: 0.5 + 0.2 + 0.1 + 0.1 - 0.15.
+    assert candidate["confidence"] == pytest.approx(0.75)
     assert (candidate["a"]["listing_status"], candidate["b"]["listing_status"]) == ("searchable", "under_review")
 
     merged = client.post(f"/admin/duplicates/{candidate['id']}/merge", headers=headers)
@@ -220,12 +222,39 @@ def test_duplicate_submission_and_admin_review(client, db):
     assert client.get(f"/listings/{duplicate['id']}").json()["status"] == "searchable"
 
     # A separate decision releases the held listing just like a split.
-    third = listing(client, headers, advertised_rent_cents=305_000)
+    third = listing(client, headers, advertised_rent_cents=305_000, area_sqft=700)
     held = client.get("/admin/duplicates", headers=headers).json()["items"]
     assert held and held[0]["status"] == "queued"
     kept = client.post(f"/admin/duplicates/{held[0]['id']}/keep-separate", headers=headers)
     assert kept.status_code == 200 and kept.json()["status"] == "separate"
     assert client.get(f"/listings/{third['id']}").json()["status"] == "searchable"
+
+
+def test_confirmed_same_unit_merges_automatically(client, db):
+    """R-2.3: a confirmed same-unit record merges at once; an administrator can still split it."""
+    headers, _user = account(client, "person@example.com")
+    original = listing(client, headers)
+    # Same unit, bedrooms, bathrooms and area; only the price differs between the sources.
+    again = listing(client, headers, advertised_rent_cents=295_000)
+    assert again["id"] == original["id"]
+    assert again["status"] == "searchable"
+    assert len(again["sources"]) == 2
+    assert "advertised_rent_cents" in again["conflicts"]
+
+    # Without a named unit the match is only possible: it waits for review.
+    building = listing(client, headers, address_line="9 Loft Lane", unit=None)
+    unsure = listing(client, headers, address_line="9 Loft Lane", unit=None)
+    assert (unsure["id"] != building["id"], unsure["status"]) == (True, "under_review")
+
+    with db.transaction() as tx:
+        UserMapper(tx).set_role("person@example.com", "admin")
+    merged = client.get("/admin/duplicates", params={"status": "merged"}, headers=headers).json()["items"]
+    assert len(merged) == 1 and merged[0]["confidence"] == pytest.approx(1.0)
+    queued = client.get("/admin/duplicates", headers=headers).json()["items"]
+    assert len(queued) == 1 and queued[0]["confidence"] == pytest.approx(0.8)
+    split = client.post(f"/admin/duplicates/{merged[0]['id']}/split", headers=headers)
+    assert split.status_code == 200 and split.json()["status"] == "separate"
+    assert len(client.get(f"/listings/{original['id']}").json()["sources"]) == 1
 
 
 def test_admin_sources_reports_and_permissions(client, db):
@@ -274,7 +303,12 @@ def test_comparison_preview_save_share_and_change_tracking(client, db):
     assert rows["advertised_rent_cents"]["direction"] == "lower"
     assert rows["price_per_sqft_cents"]["formula"]
     assert rows["commute"]["cells"][0]["known"] is False
-    assert "Commute estimates are not available yet." in preview.json()["notes"]
+    # §16.6.3: fees, amenities and the address are compared too.
+    assert {"monthly_fees_cents", "amenities", "address_line", "unit", "bathrooms", "availability",
+            "status"} <= set(rows)
+    assert rows["amenities"]["cells"][0]["value"] == ["laundry_in_building"]
+    assert rows["address_line"]["cells"][1]["value"] == "2 Other Street"
+    assert "Sign in and add a commute destination to compare commutes." in preview.json()["notes"]
 
     # A tie is never marked best, and one known value is not enough to rank.
     tie_rows = {row["key"]: row for row in client.post(
@@ -305,8 +339,42 @@ def test_comparison_preview_save_share_and_change_tracking(client, db):
     assert changed["changes"][0]["state"] == "changed"
     assert set(changed["changes"][0]["changed_fields"]) == {"advertised_rent_cents", "price_per_sqft_cents"}
 
+    with db.transaction() as tx:
+        ListingMapper(tx).update(second["id"], {"monthly_fees_cents": 5_000, "amenities": ["elevator"]})
+    changed = client.get(f"/comparisons/{comparison['id']}", headers=headers).json()
+    assert set(changed["changes"][1]["changed_fields"]) == {"monthly_fees_cents", "amenities"}
+
 
 # --- rooms and notifications ----------------------------------------------------------
+
+
+def test_message_alerts_wait_for_quiet_hours_and_digest(db, client):
+    """UC-6 alt. 2: quiet hours or a digest defer a message alert; it arrives once the window opens."""
+    owner_headers, _ = account(client, "owner@example.com")
+    member_headers, _ = account(client, "member@example.com")
+    crew = group_with(client, owner_headers, member_headers, "member@example.com")
+    now = dt.datetime.now(dt.UTC)
+    quiet = {"quiet_start": (now - dt.timedelta(hours=1)).strftime("%H:%M"),
+             "quiet_end": (now + dt.timedelta(hours=1)).strftime("%H:%M")}
+    assert client.put("/me/notification-settings", json=quiet, headers=member_headers).status_code == 200
+
+    client.post(f"/groups/{crew['id']}/messages", json={"body": "Quiet please"}, headers=owner_headers)
+    assert client.get("/notifications", headers=member_headers).json()["total"] == 0   # held
+
+    # Quiet hours over (they now end an hour ago): the held alert arrives.
+    over = {"quiet_start": (now - dt.timedelta(hours=3)).strftime("%H:%M"),
+            "quiet_end": (now - dt.timedelta(hours=1)).strftime("%H:%M")}
+    assert client.put("/me/notification-settings", json=over, headers=member_headers).status_code == 200
+    inbox = client.get("/notifications", headers=member_headers).json()
+    assert (inbox["total"], inbox["unread"]) == (1, 1)
+
+    # A digest also holds the alert at creation; the next inbox visit delivers the batch.
+    assert client.put("/me/notification-settings", json={"digest": True}, headers=member_headers).status_code == 200
+    client.post(f"/groups/{crew['id']}/messages", json={"body": "Digest me"}, headers=owner_headers)
+    with db.transaction() as tx:
+        statuses = sorted(row[0] for row in tx.rows("SELECT status FROM notification"))
+    assert statuses == ["deferred", "delivered"]
+    assert client.get("/notifications", headers=member_headers).json()["total"] == 2
 
 
 def test_room_messages_reactions_polls_and_notifications(db, client):
@@ -324,7 +392,8 @@ def test_room_messages_reactions_polls_and_notifications(db, client):
     inbox = client.get("/notifications", headers=member_headers).json()
     assert (inbox["total"], inbox["unread"]) == (1, 1)
     assert inbox["items"][0]["kind"] == "message"
-    read = client.post(f"/notifications/{inbox['items'][0]['id']}/read", headers=member_headers)
+    assert "Tour on Saturday?" not in inbox["items"][0]["title"]   # the body never leaves the room
+    read =client.post(f"/notifications/{inbox['items'][0]['id']}/read", headers=member_headers)
     assert read.status_code == 200 and read.json()["read"] is True
     assert client.get("/notifications", headers=member_headers).json()["unread"] == 0
     assert client.get("/notifications", headers=outsider_headers).json()["total"] == 0
@@ -413,3 +482,85 @@ def test_account_deletion_scrubs_personal_data_and_shared_content(client):
     # The owner is now alone, so the group is dissolved with the account.
     assert client.request("DELETE", "/me", json={"password": PASSWORD}, headers=owner_headers).status_code == 204
     assert client.get(f"/groups/{crew['id']}", headers=owner_headers).status_code == 401
+
+
+# --- commute (UC-3, R-3.5, IF-11) -------------------------------------------------------
+
+
+def test_commute_estimates_and_limit(client):
+    from roomly.service.routing import CommuteEstimator, RoutingSimulator
+
+    headers, _ = account(client, "person@example.com")
+    near = listing(client, headers, address_line="10 Near St", latitude=40.6950, longitude=-73.9860)
+    far = listing(client, headers, address_line="20 Far Ave", borough="queens", latitude=40.7605, longitude=-73.9150)
+    nowhere = listing(client, headers, address_line="30 No Pin Rd")      # no coordinates: commute Unknown
+    work = client.post("/me/commute-destinations", json={
+        "label": "Work", "address": "6 MetroTech Center", "latitude": 40.6943, "longitude": -73.9865,
+        "mode": "transit"}, headers=headers)
+    assert work.status_code == 201
+
+    # Guests get no commutes, and a commute limit is explained rather than applied.
+    guest = client.get("/search", params={"max_commute_minutes": 30}).json()
+    assert guest["total"] == 3 and guest["items"][0]["commutes"] == []
+    assert any("commute" in note for note in guest["notes"])
+
+    page = client.get("/search", headers=headers).json()
+    by_id = {item["id"]: item["commutes"] for item in page["items"]}
+    assert by_id[near["id"]][0] | {"minutes": None} == {
+        "destination_id": work.json()["id"], "label": "Work", "mode": "transit", "minutes": None, "status": "estimate"}
+    assert by_id[near["id"]][0]["minutes"] < by_id[far["id"]][0]["minutes"]
+    assert by_id[nowhere["id"]][0] | {"destination_id": None} == {
+        "destination_id": None, "label": "Work", "mode": "transit", "minutes": None, "status": "unknown"}
+
+    # The limit is a hard constraint on every destination; an Unknown commute fails it (R-3.1).
+    limited = client.get("/search", params={"max_commute_minutes": 15}, headers=headers).json()
+    assert [item["id"] for item in limited["items"]] == [near["id"]] and limited["total"] == 1
+    assert limited["notes"] == []
+
+    # Ranking uses the routing estimates: the nearer listing scores higher on commute (R-3.3).
+    ranked = client.get("/search", params={"weight": "commute:5"}, headers=headers).json()["items"]
+    commute = {item["id"]: next(f for f in item["ranking"]["factors"] if f["factor"] == "commute")
+               for item in ranked}
+    assert commute[near["id"]]["value"] > commute[far["id"]]["value"]
+    assert commute[nowhere["id"]]["value"] is None and commute[nowhere["id"]]["contribution"] == 0
+    assert ranked[0]["id"] == near["id"]
+
+    # A destination without a location makes every commute Unknown, and the response says why.
+    client.post("/me/commute-destinations", json={"label": "Gym", "address": "Somewhere"}, headers=headers)
+    blocked = client.get("/search", params={"max_commute_minutes": 15}, headers=headers).json()
+    assert blocked["total"] == 0 and any("Gym has no location" in note for note in blocked["notes"])
+
+    # Slow routing (over the deadline): a rough estimate labeled approx (UC-3 alt. 1).
+    services = client.app.state.services
+    services.search.commutes = CommuteEstimator(RoutingSimulator("slow", slow_seconds=0.3), deadline=0.05)
+    slow = client.get("/search", headers=headers).json()
+    assert {c["status"] for item in slow["items"] for c in item["commutes"]} == {"approx", "unknown"}
+    assert slow["items"][0]["commutes"][1]["status"] == "unknown"   # the Gym has no location
+
+    # Routing down: commutes unavailable, the limit is not applied, search still answers (UC-3 alt. 2).
+    services.search.commutes = CommuteEstimator(RoutingSimulator("outage"))
+    down = client.get("/search", params={"max_commute_minutes": 15}, headers=headers).json()
+    assert down["total"] == 3
+    assert {c["status"] for item in down["items"] for c in item["commutes"]} == {"unavailable", "unknown"}
+    assert any("unavailable" in note for note in down["notes"])
+
+
+def test_comparison_shows_commute_per_destination(client):
+    headers, _ = account(client, "person@example.com")
+    near = listing(client, headers, address_line="10 Near St", latitude=40.6950, longitude=-73.9860)
+    far = listing(client, headers, address_line="20 Far Ave", latitude=40.7605, longitude=-73.9150)
+    ids = {"listing_ids": [near["id"], far["id"]]}
+
+    guest = client.post("/comparisons/preview", json=ids).json()
+    assert [row["key"] for row in guest["rows"] if row["key"].startswith("commute")] == ["commute"]
+
+    destination = client.post("/me/commute-destinations", json={
+        "label": "Gym", "latitude": 40.6943, "longitude": -73.9865, "mode": "bike"}, headers=headers).json()
+    table = client.post("/comparisons/preview", json=ids, headers=headers).json()
+    row = next(row for row in table["rows"] if row["key"] == f"commute:{destination['id']}")
+    assert row["label"] == "Commute to Gym (bike)" and row["direction"] == "lower"
+    assert [cell["best"] for cell in row["cells"]] == [True, False]
+    assert all(cell["known"] and cell["note"] is None for cell in row["cells"])
+
+    saved = client.post("/comparisons", json=ids, headers=headers).json()
+    assert any(r["key"] == f"commute:{destination['id']}" for r in saved["table"]["rows"])

@@ -4,14 +4,14 @@ Every SSDS use case has the same four pieces, one per layer:
 
 | Use case | Controller | Service | Mapper | DTOs |
 | --- | --- | --- | --- | --- |
-| §8.1.2.1 Login | `account_controller` | `AccountService` | `account_mapper` | `dto/account` |
-| §8.1.2.2 Group Management | `group_controller` | `GroupService` | `group_mapper` | `dto/group` |
-| §8.1.2.3 Listing Submission | `listing_controller` | `ListingService` | `listing_mapper` | `dto/listing` |
-| §8.1.2.4 Listing Administration | `admin_controller` | `AdminService` | `listing_mapper` | `dto/admin` |
-| §8.1.2.5 Search and Ranking | `search_controller` | `SearchService` | `search_mapper`, `listing_mapper` | `dto/search` |
-| §8.1.2.6 Comparison | `comparison_controller` | `ComparisonService` | `comparison_mapper` | `dto/comparison` |
-| §8.1.2.7 Group Discussion | `room_controller` | `RoomService` | `room_mapper` | `dto/room` |
-| §8.1.2.8 Notifications | `notification_controller` | `NotificationService` | `notification_mapper` | `dto/notification` |
+| UC-1 Login | `account_controller` | `AccountService` | `account_mapper` | `dto/account` |
+| UC-1 Group Management | `group_controller` | `GroupService` | `group_mapper` | `dto/group` |
+| UC-2 Listing Submission | `listing_controller` | `ListingService` | `listing_mapper` | `dto/listing` |
+| UC-2 Listing Administration | `admin_controller` | `AdminService` | `listing_mapper` | `dto/admin` |
+| UC-3 Search and Ranking | `search_controller` | `SearchService` | `search_mapper`, `listing_mapper` | `dto/search` |
+| UC-4 Comparison | `comparison_controller` | `ComparisonService` | `comparison_mapper` | `dto/comparison` |
+| UC-5 Group Discussion | `room_controller` | `RoomService` | `room_mapper` | `dto/room` |
+| UC-6 Notifications | `notification_controller` | `NotificationService` | `notification_mapper` | `dto/notification` |
 
 `service/access.py` holds the current-membership check every group, comparison and room action
 re-runs inside its transaction. `service/notification_events.py` creates message alerts in the

@@ -5,7 +5,7 @@ authentication (401) run before the service. "Guest" means no token is needed; e
 takes `Authorization: Bearer <token>` from sign-up or sign-in. Request and response schemas are in
 `/openapi.json`.
 
-## Login (§8.1.2.1)
+## Login (UC-1)
 | | |
 | --- | --- |
 | `POST /auth/sign-up` | guest · create an account and email a confirmation link; answers `201 {email, verification_sent}` and **no session** (`verification_sent` is false when the mail service was down; resend) |
@@ -27,7 +27,7 @@ client may branch on carry `detail: {"code", "message"}` instead of a plain stri
 Mail is sent by the Cloudflare Worker in `mail/` (`ROOMLY_MAIL=http`); in development the links are
 written to the backend log (`ROOMLY_MAIL=log`).
 
-## Group Management (§8.1.2.2)
+## Group Management (UC-1)
 | | |
 | --- | --- |
 | `POST /groups` | create a group; you become its owner |
@@ -41,14 +41,14 @@ written to the backend log (`ROOMLY_MAIL=log`).
 | `GET /invitations` | pending invitations addressed to you |
 | `POST /invitations/{id}/accept` · `/decline` | respond to an invitation |
 
-## Listing Submission and cards (§8.1.2.3)
+## Listing Submission and cards (UC-2)
 | | |
 | --- | --- |
 | `POST /listings` | submit by manual entry; possible duplicates are held for review |
 | `GET /listings/{id}` | guest · the full card with sources, conflicts, price history and price per sq ft (with its formula) |
 | `POST /listings/{id}/reports` | report wrong data or a wrong merge |
 
-## Listing Administration (§8.1.2.4), administrators only
+## Listing Administration (UC-2), administrators only
 | | |
 | --- | --- |
 | `GET /admin/sources` · `POST /admin/sources` · `PATCH /admin/sources/{id}` | listing sources |
@@ -56,7 +56,7 @@ written to the backend log (`ROOMLY_MAIL=log`).
 | `POST /admin/duplicates/{id}/merge` · `/keep-separate` · `/split` | decide a candidate pair, or undo a merge |
 | `GET /admin/reports` · `POST /admin/reports/{id}/resolve` | user data reports |
 
-## Search and Ranking (§8.1.2.5)
+## Search and Ranking (UC-3)
 | | |
 | --- | --- |
 | `GET /search` | guest · hard constraints only (rent, borough, bedrooms, area, move-in, amenities, no broker fee, viewport). Repeat `borough` or `amenity` to pass several values. An Unknown value fails any active constraint on it. |
@@ -64,14 +64,14 @@ written to the backend log (`ROOMLY_MAIL=log`).
 | `GET /saved-searches/{id}/results` | re-run a saved search |
 | `GET /me/commute-destinations` · `POST` · `DELETE /{id}` | up to three destinations |
 
-## Comparison (§8.1.2.6)
+## Comparison (UC-4)
 | | |
 | --- | --- |
 | `POST /comparisons/preview` | guest · compare 2–4 listings without saving. Best value is highlighted only among at least two known, untied values. |
 | `POST /comparisons` · `GET /comparisons` · `GET /comparisons/{id}` | save, list and open comparisons; a saved one flags the values that changed since it was saved instead of replacing them |
 | `POST /comparisons/{id}/share` · `GET /groups/{id}/comparisons` | share with a group |
 
-## Group Discussion (§8.1.2.7)
+## Group Discussion (UC-5)
 | | |
 | --- | --- |
 | `GET /groups/{id}/messages?before=...` · `POST` | room messages, newest first, with cursor paging |
@@ -79,7 +79,7 @@ written to the backend log (`ROOMLY_MAIL=log`).
 | `POST /groups/{id}/polls` · `GET` · `GET /polls/{id}` | polls with 2–4 options |
 | `PUT /polls/{id}/vote` · `POST /polls/{id}/close` | vote or change a vote; the creator or the owner closes the poll |
 
-## Notifications (§8.1.2.8)
+## Notifications (UC-6)
 | | |
 | --- | --- |
 | `GET /notifications` | your notifications with unread count |

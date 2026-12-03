@@ -1,4 +1,4 @@
-"""Listing Submission and listing cards (§8.1.2.3): /listings."""
+"""Listing Submission and listing cards (UC-2): /listings."""
 
 from uuid import UUID
 

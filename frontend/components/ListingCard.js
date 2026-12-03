@@ -7,12 +7,14 @@ import {
   formatArea,
   formatBathrooms,
   formatBedrooms,
+  formatCommute,
   formatDate,
   formatRent,
 } from "@/lib/format";
 
 // One search result (ListingSummaryDTO). Unknown values are labeled, synthetic data and source conflicts are flagged.
-export default function ListingCard({ listing }) {
+// `children` (the ranking breakdown on search results) sits above the footer.
+export default function ListingCard({ listing, children }) {
   const title = listing.title || listing.address_line || "Untitled listing";
   const address = [listing.address_line, listing.unit && `Unit ${listing.unit}`].filter(Boolean).join(", ");
 
@@ -41,6 +43,11 @@ export default function ListingCard({ listing }) {
       </p>
       <p className="muted">Move-in: {formatDate(listing.move_in_date)}</p>
 
+      {listing.commutes?.length > 0 && (
+        <ul className="commutes" aria-label="Commute estimates">
+          {listing.commutes.map((c) => <li key={c.destination_id}>{formatCommute(c)}</li>)}
+        </ul>
+      )}
       {listing.amenities.length > 0 && (
         <ul className="amenities">
           {listing.amenities.map((a) => (
@@ -48,6 +55,7 @@ export default function ListingCard({ listing }) {
           ))}
         </ul>
       )}
+      {children}
       <div className="listing-card-footer">
         <CompareButton listing={listing} />
         <span className="listing-card-cta" aria-hidden="true">View details →</span>

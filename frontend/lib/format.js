@@ -11,11 +11,20 @@ export function formatTimestamp(iso) {
   return Number.isNaN(date.getTime()) ? UNKNOWN : date.toLocaleString("en-US", { timeZoneName: "short" });
 }
 
+// R-3.5: a commute always names the travel mode and destination; UC-3 alt. 1-2 label the fallbacks.
+export function formatCommute({ label, mode, minutes, status }) {
+  const how = `by ${mode} to ${label}`;
+  if (status === "unavailable") return `Commute ${how}: unavailable`;
+  if (minutes == null) return `Commute ${how}: Unknown (no location)`;
+  return `${minutes} min ${how}${status === "approx" ? " (approx.)" : ""}`;
+}
+
 export function formatListingValue(field, value) {
   if (value === null || value === undefined) return UNKNOWN;
+  if (field.startsWith("commute:")) return `${value} min`;
   if (field.endsWith("_cents")) return formatMoney(value);
   if (field === "borough") return boroughLabel(value);
-  if (field === "availability") return formatAmenity(value);
+  if (field === "availability" || field === "status") return formatAmenity(value);
   if (field === "move_in_date") return formatDate(value);
   if (Array.isArray(value)) return value.map(formatAmenity).join(", ") || "None listed";
   return String(value);

@@ -20,6 +20,7 @@ from roomly.controller.errors import install_error_handlers
 from roomly.db import Database
 from roomly.service import Services
 from roomly.service.mailer import Mailer, build_mailer
+from roomly.service.routing import RoutingSimulator
 
 logger = logging.getLogger("roomly")
 
@@ -51,7 +52,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.state.settings = settings
     app.state.database = database
     mailer = mailer or build_mailer(settings.mail, settings.app_url, settings.mail_url, settings.mail_secret)
-    app.state.services = Services.build(database, mailer)
+    app.state.services = Services.build(database, mailer, RoutingSimulator(settings.routing))
     install_error_handlers(app)
     for router in ROUTERS:
         app.include_router(router)

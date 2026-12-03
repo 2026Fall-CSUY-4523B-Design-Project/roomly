@@ -5,6 +5,8 @@ Feed ingestion (IngestionService, SourceAdapter, the SampleFeed simulator) reuse
 """
 
 import datetime as dt
+from decimal import Decimal
+from typing import Any
 from uuid import UUID, uuid4
 
 from roomly.db import Database, Tx
@@ -32,6 +34,20 @@ MIN_LEASE_DAYS = 30   # R-2.1
 MANUAL_SOURCE = "Manual entry"
 PRICE_PER_SQFT_FORMULA = "advertised monthly rent ÷ area in sq ft"
 
+# R-2.3: a candidate shares the normalized address, postal code and unit. It is a confirmed
+# same-unit match only when the unit is named and the facts that describe the apartment agree;
+# anything less stays separate for review. Prices are not compared: they change between sources.
+CONFIRMED_CONFIDENCE = 0.9
+AREA_TOLERANCE = 0.05     # two sources may round the area differently
+
+# Values a merge reconciles: fill what the survivor does not know, record what disagrees.
+MERGE_FIELDS = (
+    "title", "address_line", "unit", "borough", "postal_code", "latitude", "longitude",
+    "advertised_rent_cents", "net_effective_rent_cents", "lease_term_months", "broker_fee_cents",
+    "monthly_fees_cents", "bedrooms", "bathrooms", "area_sqft", "move_in_date", "min_lease_days",
+    "availability",
+)
+
 
 def normalize_address(address: str) -> str:
     """One spelling for matching: trimmed, single spaces."""
@@ -41,6 +57,61 @@ def normalize_address(address: str) -> str:
 def in_search_scope(listing: Listing) -> bool:
     """R-2.1: a searchable listing is in a borough and leases for at least 30 days."""
     return listing.borough is not None and listing.min_lease_days is not None and listing.min_lease_days >= MIN_LEASE_DAYS
+
+
+def _same(field: str, mine: Any, theirs: Any) -> bool:
+    if field == "area_sqft":
+        return abs(mine - theirs) <= AREA_TOLERANCE * max(mine, theirs)
+    return Decimal(str(mine)) == Decimal(str(theirs))
+
+
+def match_confidence(existing: Listing, values: dict[str, Any]) -> float:
+    """How sure we are that ``values`` describe the same apartment as ``existing`` (0 to 1).
+
+    Address, postal code and unit already match. A named unit adds 0.2; each of bedrooms,
+    bathrooms and area that both sides know adds 0.1 when it agrees and takes 0.15 when it does not.
+    """
+    score = 0.5 + (0.2 if existing.unit else 0.0)
+    for field in ("bedrooms", "bathrooms", "area_sqft"):
+        mine, theirs = getattr(existing, field), values.get(field)
+        if mine is None or theirs is None:
+            continue
+        score += 0.1 if _same(field, mine, theirs) else -0.15
+    return round(min(max(score, 0.0), 1.0), 2)
+
+
+def _json_value(value: Any) -> Any:
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return float(value)
+    return value
+
+
+def merge_listings(tx: Tx, survivor: Listing, newcomer: Listing, first_record: UUID, second_record: UUID) -> None:
+    """Fill the survivor's Unknown values and record disagreements, then mark the other listing merged.
+
+    Source records never move: the merged listing points at the survivor, whose card shows both.
+    """
+    update: dict[str, Any] = {}
+    conflicts: dict[str, Any] = dict(survivor.conflicts)
+    for field in MERGE_FIELDS:
+        mine, theirs = getattr(survivor, field), getattr(newcomer, field)
+        if mine is None and theirs is not None:
+            update[field] = theirs
+        elif mine is not None and theirs is not None and mine != theirs:
+            rows = conflicts.get(field, [])
+            if not any(row.get("value") == _json_value(theirs) for row in rows):
+                conflicts[field] = [
+                    *rows,
+                    {"source_record_id": str(first_record), "value": _json_value(mine)},
+                    {"source_record_id": str(second_record), "value": _json_value(theirs)},
+                ]
+    if conflicts != survivor.conflicts:
+        update["conflicts"] = conflicts
+    if update:
+        ListingMapper(tx).update(survivor.id, update)
+    ListingMapper(tx).set_status(newcomer.id, "merged", survivor.id)
 
 
 def price_per_sqft(listing: Listing) -> DerivedValue:
@@ -61,7 +132,7 @@ class ListingService:
             return self._card(tx, listing)
 
     def submit_manual(self, user: User, req: ManualListingRequest) -> ListingCardDTO:
-        """§8.1.2.3 basic flow for a manual entry: store the record, normalize, check for duplicates."""
+        """UC-2 basic flow for a manual entry: store the record, normalize, check for duplicates."""
         address = normalize_address(req.address_line)
         values = req.model_dump(exclude={"original_url"}, mode="python")
         values["address_line"] = address
@@ -69,8 +140,11 @@ class ListingService:
         now = dt.datetime.now(dt.UTC)
         with self.db.transaction() as tx:
             listings = ListingMapper(tx)
-            candidates = listings.find_same_unit(req.postal_code, address, req.unit)
-            values["status"] = "under_review" if candidates else (
+            scored = sorted(((match_confidence(c, values), c) for c in
+                             listings.find_same_unit(req.postal_code, address, req.unit)),
+                            key=lambda pair: pair[0], reverse=True)
+            confirmed = scored[0][1] if scored and scored[0][0] >= CONFIRMED_CONFIDENCE else None
+            values["status"] = "under_review" if scored and confirmed is None else (
                 "searchable" if _scope_values(values) else "excluded")
             listing = listings.insert(values)
 
@@ -84,10 +158,21 @@ class ListingService:
                 PriceHistoryMapper(tx).insert(listing.id, record.id, req.advertised_rent_cents, now)
 
             duplicates = DuplicateMapper(tx)
-            for candidate in candidates:
+            if confirmed is not None:
+                # R-2.3: a confirmed same-unit record merges at once. The pair is kept as an
+                # already-merged candidate, so an administrator can still split it.
+                confidence, survivor = scored[0]
+                previous = SourceRecordMapper(tx).latest_for_listing(survivor.id)
+                merge_listings(tx, survivor, listing, previous.id if previous else record.id, record.id)
+                if previous is not None and not duplicates.exists_pair(previous.id, record.id):
+                    duplicates.insert(previous.id, record.id, confidence, status="merged")
+                current = ListingMapper(tx).find(survivor.id)
+                assert current is not None
+                return self._card(tx, current)
+            for confidence, candidate in scored:
                 previous = SourceRecordMapper(tx).latest_for_listing(candidate.id)
                 if previous is not None and not duplicates.exists_pair(previous.id, record.id):
-                    duplicates.insert(previous.id, record.id, 0.8)
+                    duplicates.insert(previous.id, record.id, confidence)
             return self._card(tx, listing)
 
     def report(self, user: User, listing_id: UUID, req: ReportRequest) -> ReportDTO:

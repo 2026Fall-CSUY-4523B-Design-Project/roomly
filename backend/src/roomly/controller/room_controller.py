@@ -1,4 +1,4 @@
-"""Group Discussion use case (§8.1.2.7): room messages, reactions and polls."""
+"""Group Discussion use case (UC-5): room messages, reactions and polls."""
 
 import datetime as dt
 from uuid import UUID

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Feedback, useGroupData } from "@/components/GroupWorkspace";
 
 const load = request => request("/saved-searches");
-export default function SavedSearches({ criteria, activeId, onOpen, onDelete }) {
+export default function SavedSearches({ criteria, weights = {}, activeId, onOpen, onDelete }) {
   const state = useGroupData(load);
   const [notice, setNotice] = useState("");
   function save(event) {
@@ -12,7 +12,7 @@ export default function SavedSearches({ criteria, activeId, onOpen, onDelete }) 
     state.run(async request => {
       setNotice("");
       const saved = await request("/saved-searches", { method: "POST", body: {
-        name: data.get("name").trim(), criteria, alerts_enabled: data.has("alerts"),
+        name: data.get("name").trim(), criteria, weights, alerts_enabled: data.has("alerts"),
       } });
       form.reset();
       setNotice("Saved " + saved.name + ".");
@@ -32,7 +32,7 @@ export default function SavedSearches({ criteria, activeId, onOpen, onDelete }) 
     {state.data && <fieldset disabled={state.pending}>
       <form onSubmit={save}><label>Search name<input name="name" required maxLength={80} /></label>
         <label className="check"><input type="checkbox" name="alerts" defaultChecked />Enable match alerts</label>
-        <button className="button">Save applied filters</button>
+        <button className="button">Save applied filters{Object.keys(weights).length ? " and weights" : ""}</button>
       </form>
       {state.data.length ? <ul>{state.data.map(item => <li key={item.id}>
         <button type="button" className="link-button" aria-current={item.id === activeId || undefined}

@@ -1,4 +1,4 @@
-"""DTOs for Comparison (§8.1.2.6, R-4)."""
+"""DTOs for Comparison (UC-4, R-4)."""
 
 import datetime as dt
 from typing import Annotated, Any, Literal
@@ -35,6 +35,7 @@ class ComparisonCell(DTO):
     value: Any
     known: bool
     best: bool
+    note: str | None = None   # e.g. "approx." for a rough commute estimate (UC-3 alt. 1)
 
 
 class ComparisonRow(DTO):

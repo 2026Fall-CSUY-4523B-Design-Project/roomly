@@ -196,10 +196,10 @@ def seed(tx: Tx) -> dict[str, int]:
     for recipient, kind, event, title, group_id, listing_id, read in (
         (maya, "new_match", knickerbocker, "New match for “2BR in Brooklyn under $3.5k”", None, knickerbocker, True),
         (maya, "price_change", knickerbocker, "214 Knickerbocker Ave: $3,350 → $3,200", None, knickerbocker, False),
-        (maya, "message", first.id, "Alex Rivera in Bushwick crew: Rent dropped to $3,200…", crew.id, None, False),
-        (sam, "message", first.id, "Alex Rivera in Bushwick crew: Rent dropped to $3,200…", crew.id, None, False),
-        (alex, "message", third.id, "Maya Chen in Bushwick crew: Saturday 11am works for me.", crew.id, None, False),
-        (sam, "message", third.id, "Maya Chen in Bushwick crew: Saturday 11am works for me.", crew.id, None, False),
+        (maya, "message", first.id, "New message from Alex Rivera in Bushwick crew", crew.id, None, False),
+        (sam, "message", first.id, "New message from Alex Rivera in Bushwick crew", crew.id, None, False),
+        (alex, "message", third.id, "New message from Maya Chen in Bushwick crew", crew.id, None, False),
+        (sam, "message", third.id, "New message from Maya Chen in Bushwick crew", crew.id, None, False),
     ):
         row = notifications.insert_once(
             recipient_id=recipient, kind=kind, event_id=event, title=title, status="delivered",

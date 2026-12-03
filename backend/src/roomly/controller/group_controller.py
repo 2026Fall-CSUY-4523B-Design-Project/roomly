@@ -1,4 +1,4 @@
-"""Group Management use case (§8.1.2.2): /groups and /invitations."""
+"""Group Management use case (UC-1): /groups and /invitations."""
 
 from uuid import UUID
 

@@ -1,4 +1,4 @@
-"""Notifications use case (§8.1.2.8): /notifications and /me/notification-settings."""
+"""Notifications use case (UC-6): /notifications and /me/notification-settings."""
 
 from uuid import UUID
 

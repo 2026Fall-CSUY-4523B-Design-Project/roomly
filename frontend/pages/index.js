@@ -2,20 +2,27 @@ import Head from "next/head";
 import { useEffect, useRef, useState } from "react";
 
 import FilterPanel from "@/components/FilterPanel";
+import FitMatrix from "@/components/FitMatrix";
 import Link from "next/link";
+import RankingBreakdown from "@/components/RankingBreakdown";
+import RankingWeights from "@/components/RankingWeights";
 import SavedSearches from "@/components/SavedSearches";
 import { useAuth } from "@/lib/auth";
 import Header from "@/components/Header";
 import ListingCard from "@/components/ListingCard";
-import { searchListings } from "@/lib/api";
+import { searchListings, searchQuery } from "@/lib/api";
+import { baseWeights } from "@/lib/ranking";
 
 const SORTS = [
+  { value: "rank", label: "Best match" },
   { value: "newest", label: "Newest" },
   { value: "rent_asc", label: "Rent: low to high" },
   { value: "rent_desc", label: "Rent: high to low" },
 ];
 
-// Dashboard: search filters on the left, matching listings on the right (UC-3, R-3.1). Guests allowed.
+// Dashboard: search filters and ranking weights on the left, ranked listings on the right (UC-3,
+// R-3.1 to R-3.4). Guests allowed; signed-in searches use the person's stated preferences, and
+// choosing a group shows how well each listing fits each member instead of one score.
 export default function Dashboard() {
   const { user, loading } = useAuth();
   // Remount on sign-in/out so one user's applied filters and saved search never leak to the next.
@@ -27,6 +34,10 @@ const PAGE_SIZE = 20;
 function Search({ user }) {
   const { authenticatedRequest, loading } = useAuth();
   const [filters, setFilters] = useState({});
+  const [weights, setWeights] = useState({});   // this search's weights; {} = stated preferences / defaults
+  const [preferences, setPreferences] = useState({});
+  const [groups, setGroups] = useState([]);
+  const [groupId, setGroupId] = useState("");
   const [saved, setSaved] = useState(null);
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
@@ -35,11 +46,27 @@ function Search({ user }) {
   function apply(criteria, item = null) {
     setFilters(criteria);
     setSaved(item);
+    setWeights(item?.weights || {});
     setOffset(0);
     setRevision(value => value + 1);
     setNotice("");
   }
-  const [sort, setSort] = useState("newest");
+  function applyWeights(next) {
+    // A saved search re-runs with its own weights, so new weights turn it into a regular search.
+    setSaved(null);
+    setWeights(next);
+    setOffset(0);
+    setRevision(value => value + 1);
+  }
+  const [sort, setSort] = useState("rank");
+
+  useEffect(() => {
+    if (!user || user.role === "admin") return undefined;
+    let active = true;
+    authenticatedRequest("/me/ranking-preferences").then(data => { if (active) setPreferences(data.preferences); }).catch(() => {});
+    authenticatedRequest("/groups").then(list => { if (active) setGroups(list); }).catch(() => {});
+    return () => { active = false; };
+  }, [user, authenticatedRequest]);
   const [page, setPage] = useState(null);
   const [status, setStatus] = useState("loading"); // loading | ready | error
   const [notice, setNotice] = useState("");
@@ -54,9 +81,11 @@ function Search({ user }) {
     let cancelled = false;
     setStatus("loading");
     const { boroughs, amenities, ...other } = filters;
-    const resultPage = saved
+    const query = [{ ...other, borough: boroughs, amenity: amenities }, { sort, limit: PAGE_SIZE, offset, weights, groupId }];
+    const resultPage = saved && !groupId
       ? authenticatedRequest(`/saved-searches/${saved.id}/results?sort=${sort}&limit=${PAGE_SIZE}&offset=${offset}`)
-      : searchListings({ ...other, borough: boroughs, amenity: amenities }, { sort, limit: PAGE_SIZE, offset });
+      : user ? authenticatedRequest(`/search?${searchQuery(...query)}`)   // ranked by the caller's preferences
+      : searchListings(...query);
     resultPage
       .then((result) => {
         if (cancelled) return;
@@ -80,7 +109,8 @@ function Search({ user }) {
     return () => {
       cancelled = true;
     };
-  }, [filters, sort, offset, saved, authenticatedRequest, revision, retry, loading]);
+  }, [filters, weights, groupId, sort, offset, saved, user, authenticatedRequest, revision, retry, loading]);
+  const base = baseWeights(preferences);
 
   return (
     <>
@@ -92,19 +122,34 @@ function Search({ user }) {
       <main className="dashboard">
         <aside>
           <h2>Filters</h2>
-          <FilterPanel key={revision} initial={filters} onApply={apply} onReset={() => apply({})} />
-          {user ? <SavedSearches criteria={filters} activeId={saved?.id} onOpen={item => apply(item.criteria, item)}
+          <FilterPanel key={revision} initial={filters} onApply={apply} onReset={() => apply({})} signedIn={!!user} />
+          {user && <p className="muted"><Link href="/commute-destinations"><a>Commute destinations</a></Link> set the travel times shown on each listing.</p>}
+          <h2>Ranking</h2>
+          {groupId ? <p className="muted field-note">With a group selected, each member is ranked by their own stated preferences.</p>
+            : <RankingWeights key={`weights-${revision}-${JSON.stringify(preferences)}`} base={base} weights={weights}
+              signedIn={Boolean(user)} onApply={applyWeights} onReset={() => applyWeights({})} />}
+          {user && user.role !== "admin" && <p className="muted field-note">
+            <Link href="/ranking-preferences"><a>Edit my ranking preferences</a></Link></p>}
+          {user ? <SavedSearches criteria={filters} weights={weights} activeId={saved?.id} onOpen={item => apply(item.criteria, item)}
             onDelete={id => { if (saved?.id === id) setSaved(null); }} /> :
             !loading && <p className="save-prompt"><Link href="/sign-in"><a>Sign in</a></Link> to save searches and get alerts for new matches.</p>}
         </aside>
 
         <section aria-labelledby="results-heading" ref={resultsTop} className="results">
           {notice && <p role="status" className="muted">{notice}</p>}
+          {status === "ready" && page.notes?.map(note => <p key={note} role="status" className="muted">{note}</p>)}
           {saved && <p>Saved search · <strong>{saved.name}</strong></p>}
           <div className="results-bar">
             <h2 id="results-heading">
               {status === "ready" ? `${page.total} listing${page.total === 1 ? "" : "s"}` : "Listings"}
             </h2>
+            {groups.length > 0 && <label>
+              Rank for{" "}
+              <select value={groupId} onChange={(e) => { setGroupId(e.target.value); setOffset(0); }}>
+                <option value="">Just me</option>
+                {groups.map(g => <option key={g.id} value={g.id}>{g.name} (each member)</option>)}
+              </select>
+            </label>}
             <label>
               Sort{" "}
               <select value={sort} onChange={(e) => { setSort(e.target.value); setOffset(0); }}>
@@ -120,10 +165,14 @@ function Search({ user }) {
           {status === "loading" && <p role="status" className="muted">Loading listings…</p>}
           {status === "error" && <p role="alert" className="error">Could not load listings. <button className="link-button" onClick={() => setRetry(value => value + 1)}>Try again</button></p>}
           {status === "ready" && page.items.length === 0 && <p className="muted">No listings match these filters.</p>}
+          {status === "ready" && groupId && page.items.length > 0 && <FitMatrix items={page.items} />}
           {status === "ready" && (
             <div className="grid">
               {page.items.map((listing) => (
-                <ListingCard key={listing.id} listing={listing} />
+                <ListingCard key={listing.id} listing={listing}>
+                  {listing.ranking && <RankingBreakdown ranking={listing.ranking} />}
+                  {listing.fit && listing.fit.map(f => <RankingBreakdown key={f.user_id} ranking={f.ranking} summary={f.display_name || "Member"} />)}
+                </ListingCard>
               ))}
             </div>
           )}

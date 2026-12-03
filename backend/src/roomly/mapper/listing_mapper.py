@@ -138,9 +138,15 @@ class ListingMapper(Mapper):
              ORDER BY created_at"""
         return self._all(Listing, sql, {"postal": postal_code, "address": address_line, "unit": unit})
 
-    def search(self, f: ListingFilter, sort: ListingSort, limit: int, offset: int) -> tuple[list[Listing], int]:
+    def search(self, f: ListingFilter, sort: ListingSort) -> list[Listing]:
+        """Every searchable listing that meets the hard constraints, in one SQL statement (UC-3).
+        The page is cut after ranking, which compares each result with the others."""
+        where, params = self._where(f)
+        return self._all(Listing, f"SELECT {_LISTING} FROM listing WHERE {where} ORDER BY {_ORDER[sort]}", params)
+
+    def _where(self, f: ListingFilter) -> tuple[str, dict[str, Any]]:
         clauses = ["status = 'searchable'"]
-        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        params: dict[str, Any] = {}
         for name, clause in _CLAUSES:
             value = getattr(f, name)
             if value is not None and value != []:
@@ -154,10 +160,7 @@ class ListingMapper(Mapper):
             params["amenities"] = f.amenities
         if f.no_broker_fee:
             clauses.append("broker_fee_cents = 0")
-        where = " AND ".join(clauses)
-        total = int(self._scalar(f"SELECT count(*) FROM listing WHERE {where}", params))
-        sql = f"SELECT {_LISTING} FROM listing WHERE {where} ORDER BY {_ORDER[sort]} LIMIT %(limit)s OFFSET %(offset)s"
-        return self._all(Listing, sql, params), total
+        return " AND ".join(clauses), params
 
 
 class SourceMapper(Mapper):
@@ -251,12 +254,15 @@ class PriceHistoryMapper(Mapper):
 
 
 class DuplicateMapper(Mapper):
-    def insert(self, record_a_id: UUID, record_b_id: UUID, confidence: float) -> DuplicateCandidate:
+    def insert(self, record_a_id: UUID, record_b_id: UUID, confidence: float,
+               status: str = "queued") -> DuplicateCandidate:
+        """``status`` is queued for review, or merged for a confirmed match merged automatically."""
         sql = f"""
-            INSERT INTO duplicate_candidate (record_a_id, record_b_id, confidence)
-            VALUES (%(a)s, %(b)s, %(confidence)s)
+            INSERT INTO duplicate_candidate (record_a_id, record_b_id, confidence, status, reviewed_at)
+            VALUES (%(a)s, %(b)s, %(confidence)s, %(status)s, CASE WHEN %(status)s = 'queued' THEN NULL ELSE now() END)
             RETURNING {_CANDIDATE}"""
-        candidate = self._one(DuplicateCandidate, sql, {"a": record_a_id, "b": record_b_id, "confidence": confidence})
+        candidate = self._one(DuplicateCandidate, sql, {"a": record_a_id, "b": record_b_id,
+                                                         "confidence": confidence, "status": status})
         assert candidate is not None
         return candidate
 

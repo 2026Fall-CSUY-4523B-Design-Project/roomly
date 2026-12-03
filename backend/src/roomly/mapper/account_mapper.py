@@ -1,10 +1,11 @@
 """SQL for app_user and user_session."""
 
 import datetime as dt
+from typing import Any
 from uuid import UUID
 
 from roomly.entity import AuthToken, Session, User
-from roomly.mapper.base import Mapper, columns
+from roomly.mapper.base import Mapper, columns, jsonb
 
 _USER = columns(User)
 _USER_U = columns(User, "u")
@@ -55,6 +56,12 @@ class UserMapper(Mapper):
         params = {"id": user_id, "kinds": kinds, "email": email, "digest": digest,
                   "quiet_start": quiet_start, "quiet_end": quiet_end}
         user = self._one(User, sql, params)
+        assert user is not None
+        return user
+
+    def set_preferences(self, user_id: UUID, preferences: dict[str, Any]) -> User:
+        sql = f"UPDATE app_user SET preferences = %(preferences)s WHERE id = %(id)s RETURNING {_USER}"
+        user = self._one(User, sql, {"id": user_id, "preferences": jsonb(preferences)})
         assert user is not None
         return user
 
