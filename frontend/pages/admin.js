@@ -23,7 +23,8 @@ const RUN_COUNTS = [["created", "new"], ["updated", "updated"], ["held", "held f
 function runSummary(run) {
   if (run.error) return `${run.source_name}: ${run.error}`;
   const parts = RUN_COUNTS.filter(([key]) => run[key]).map(([key, label]) => `${run[key]} ${label}`);
-  return `${run.source_name}: ${run.fetched} fetched${parts.length ? `, ${parts.join(", ")}` : ", nothing changed"}.`;
+  const capped = run.complete === false ? " Stopped at the page limit, so nothing missing from it was removed." : "";
+  return `${run.source_name}: ${run.fetched} fetched${parts.length ? `, ${parts.join(", ")}` : ", nothing changed"}.${capped}`;
 }
 
 function Sources() {

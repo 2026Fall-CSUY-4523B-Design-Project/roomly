@@ -3,6 +3,8 @@
 Each adapter turns its source's own format into ``FetchedRecord``s: the item's id at the source,
 its link, the raw values as received, and the normalized listing columns. Values the source does
 not give stay None (Unknown), never zero or "no" (R-2.2). A failed fetch raises ``FetchError``.
+A fetch says whether it is ``complete``: whether it holds everything the source currently lists,
+so that an item missing from it is gone from the source rather than on a page not read.
 
 - ``SampleFeedAdapter``: the Release 1 simulator of a feed (§16.1). Synthetic, offline, with an
   ``outage`` mode for the failure path.
@@ -48,8 +50,16 @@ class FetchedRecord:
     assumed: frozenset[str] = frozenset()
 
 
+@dataclass(frozen=True)
+class Fetch:
+    records: list[FetchedRecord]
+    # True when ``records`` is everything the source lists now. False when the adapter stopped
+    # early (a page cap), so an item it did not return may still be listed.
+    complete: bool = True
+
+
 class SourceAdapter(Protocol):
-    def fetch(self, source: ListingSource) -> list[FetchedRecord]: ...
+    def fetch(self, source: ListingSource) -> Fetch: ...
 
 
 # --- shared normalization -------------------------------------------------------------------
@@ -157,10 +167,10 @@ SAMPLE_CATALOG: list[dict[str, Any]] = [
 class SampleFeedAdapter:
     """Release 1 feed simulator. ``config["mode"]``: "normal" (default) or "outage"."""
 
-    def fetch(self, source: ListingSource) -> list[FetchedRecord]:
+    def fetch(self, source: ListingSource) -> Fetch:
         if source.config.get("mode") == "outage":
             raise FetchError("SampleFeed simulator outage mode")
-        return [self._record(item) for item in SAMPLE_CATALOG]
+        return Fetch([self._record(item) for item in SAMPLE_CATALOG])
 
     @staticmethod
     def _record(item: dict[str, Any]) -> FetchedRecord:
@@ -209,7 +219,8 @@ class RentCastAdapter:
 
     ``config`` keys: any of RentCast's search parameters (``city``, ``state``, ``zipCode``,
     ``latitude``/``longitude``/``radius``, ``bedrooms``, ``price``, ``daysOld``, ``status`` …),
-    ``limit`` (1-500 per page) and ``max_pages`` (each page is one billed request).
+    ``limit`` (1-500 per page) and ``max_pages`` (each page is one billed request). A fetch that
+    stops at ``max_pages`` on a full page is not complete: there may be more.
 
     The long-term endpoint lists leases of at least a month, so a RentCast listing is given the
     R-2.1 minimum of 30 days; RentCast does not report the lease term itself. RentCast does not
@@ -221,7 +232,7 @@ class RentCastAdapter:
         self.opener = opener
         self.timeout = timeout
 
-    def fetch(self, source: ListingSource) -> list[FetchedRecord]:
+    def fetch(self, source: ListingSource) -> Fetch:
         if not self.api_key:
             raise FetchError("RentCast needs an API key: set ROOMLY_RENTCAST_API_KEY")
         config = {**RENTCAST_DEFAULTS, **source.config}
@@ -229,6 +240,7 @@ class RentCastAdapter:
         pages = max(1, min(int(config.get("max_pages") or 1), RENTCAST_MAX_PAGES))
         query = {k: config[k] for k in _RENTCAST_QUERY if config.get(k) not in (None, "")}
         records: dict[str, FetchedRecord] = {}
+        complete = False
         for page in range(pages):
             items = self._page({**query, "limit": limit, "offset": page * limit})
             for item in items:
@@ -236,8 +248,9 @@ class RentCastAdapter:
                 if record is not None:
                     records.setdefault(record.external_id, record)
             if len(items) < limit:
+                complete = True
                 break
-        return list(records.values())
+        return Fetch(list(records.values()), complete)
 
     def _page(self, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         url = f"{RENTCAST_URL}?{urllib.parse.urlencode(params)}"
@@ -296,6 +309,10 @@ def _reason(exc: urllib.error.HTTPError) -> str:
 # --- choosing an adapter ----------------------------------------------------------------------------
 
 ADAPTERS = ("samplefeed", "rentcast")
+# How often the collector runs a source whose config gives no "interval_minutes". RentCast's free
+# plan allows 50 requests a month and each run costs one per page, so RentCast runs weekly.
+DEFAULT_INTERVAL_MINUTES = 60
+INTERVAL_MINUTES = {"rentcast": 7 * 24 * 60}
 
 
 def adapter_name(source: ListingSource) -> str | None:

@@ -248,6 +248,24 @@ class SourceRecordMapper(Mapper):
              ORDER BY collected_at DESC LIMIT 1"""
         return self._one(SourceRecord, sql, {"source": source_id, "external": external_id})
 
+    def latest_per_external(self, source_id: UUID) -> list[SourceRecord]:
+        """The last fetch of every item of one source that belongs to a listing: what the source
+        listed so far, to find what a complete fetch no longer returns."""
+        sql = f"""
+            SELECT {columns(SourceRecord, "r")} FROM source_record r
+             WHERE r.source_id = %(source)s AND r.listing_id IS NOT NULL
+               AND r.collected_at = (SELECT max(l.collected_at) FROM source_record l
+                                      WHERE l.source_id = r.source_id AND l.external_id = r.external_id)"""
+        return self._all(SourceRecord, sql, {"source": source_id})
+
+    def in_fetch(self, source_id: UUID, listing_id: UUID, collected_at: dt.datetime) -> bool:
+        """Whether one fetch of a source holds a record of this listing or of one merged into it."""
+        sql = """
+            SELECT count(*) FROM source_record
+             WHERE source_id = %(source)s AND collected_at = %(at)s
+               AND (listing_id = %(id)s OR listing_id IN (SELECT id FROM listing WHERE merged_into_id = %(id)s))"""
+        return bool(self._scalar(sql, {"source": source_id, "at": collected_at, "id": listing_id}))
+
     def latest_for_listing(self, listing_id: UUID) -> SourceRecord | None:
         sql = f"SELECT {_RECORD} FROM source_record WHERE listing_id = %(id)s ORDER BY collected_at DESC LIMIT 1"
         return self._one(SourceRecord, sql, {"id": listing_id})

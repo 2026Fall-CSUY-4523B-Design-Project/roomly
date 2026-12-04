@@ -8,11 +8,16 @@ its own transaction, so one bad record does not lose the rest:
 - an item seen before adds a new source record to its listing and refreshes the listing's known
   values. A new rent adds a price-history point; values the source no longer gives are kept,
   not erased (absent is Unknown, not a change);
-- an item the source reports inactive marks its listing ``removed``; it returns to search if the
-  source lists it again.
+- an item the source reports inactive marks its listing ``removed``, and so does an item a complete
+  fetch no longer returns (a fetch cut short by a page cap removes nothing); either way the listing
+  returns to search if the source lists it again.
 
 A failed fetch records the error on the source and keeps ``last_run_at`` and every listing as
 they were (UC-2 alternative 2). The same fetch stored twice is recognized, never duplicated (R-2.4).
+
+The collector runs a source when its ``interval_minutes`` has passed (weekly for RentCast, hourly
+otherwise). After a failed run it backs off: it tries again 5 minutes later, then 10, 20 and so on,
+never more often than the source's interval, until a run succeeds.
 """
 
 import datetime as dt
@@ -38,11 +43,18 @@ from roomly.service.listing_service import (
     in_search_scope,
     place_new_record,
 )
-from roomly.service.sources import AdapterRegistry, FetchedRecord, FetchError
+from roomly.service.sources import (
+    DEFAULT_INTERVAL_MINUTES,
+    INTERVAL_MINUTES,
+    AdapterRegistry,
+    FetchedRecord,
+    FetchError,
+    adapter_name,
+)
 
 logger = logging.getLogger("roomly.ingestion")
 
-DEFAULT_INTERVAL_MINUTES = 60
+RETRY_AFTER_FAILURE = dt.timedelta(minutes=5)   # doubled after each further failure, up to the interval
 # Statuses a refresh may move between; under_review and merged belong to the duplicate review.
 _REFRESHABLE = frozenset({"searchable", "excluded", "removed"})
 
@@ -53,8 +65,15 @@ class IngestionRun:
     source_name: str
     started_at: dt.datetime
     fetched: int = 0
+    complete: bool = True      # False: the fetch stopped at a page cap, so nothing was removed
     counts: Counter[str] = field(default_factory=Counter)
     error: str | None = None
+
+
+@dataclass(frozen=True)
+class _Failures:
+    count: int
+    last_at: dt.datetime
 
 
 class IngestionService:
@@ -64,6 +83,9 @@ class IngestionService:
         self.adapters = adapters
         self.clock = clock
         self._running: set[UUID] = set()
+        # Consecutive failed runs per source, for the collector's backoff. Kept in memory: after a
+        # restart a failing source is tried once at once, then backs off again.
+        self._failures: dict[UUID, _Failures] = {}
         self._guard = threading.Lock()
 
     # --- entry points -----------------------------------------------------------------------
@@ -93,7 +115,7 @@ class IngestionService:
         """The collector's tick: every enabled feed whose interval has passed since its last run."""
         now = self.clock()
         with self.db.transaction() as tx:
-            due = [s for s in SourceMapper(tx).list_enabled_feeds() if _is_due(s, now)]
+            due = [s for s in SourceMapper(tx).list_enabled_feeds() if self._is_due(s, now)]
         return [self._ingest_or_busy(source) for source in due]
 
     def _ingest_or_busy(self, source: ListingSource) -> IngestionRun:
@@ -120,14 +142,20 @@ class IngestionService:
         started = self.clock()
         run = IngestionRun(source.id, source.name, started)
         try:
-            records = self.adapters.for_source(source).fetch(source)
+            fetch = self.adapters.for_source(source).fetch(source)
         except FetchError as exc:
             run.error = str(exc)
             logger.warning("ingestion %s failed: %s", source.name, exc)
+            with self._guard:
+                previous = self._failures.get(source.id)
+                self._failures[source.id] = _Failures((previous.count if previous else 0) + 1, started)
             with self.db.transaction() as tx:
                 SourceMapper(tx).record_failure(source.id, run.error)
             return run
-        run.fetched = len(records)
+        with self._guard:
+            self._failures.pop(source.id, None)
+        records = fetch.records
+        run.fetched, run.complete = len(records), fetch.complete
         for record in records:
             try:
                 with self.db.transaction() as tx:
@@ -135,6 +163,11 @@ class IngestionService:
             except Exception:   # one malformed record must not lose the rest of the run
                 logger.exception("ingestion %s: record %s was not stored", source.name, record.external_id)
                 run.counts["failed"] += 1
+        if fetch.complete:
+            self._remove_missing(source, {r.external_id for r in records}, run)
+        else:
+            logger.info("ingestion %s: fetch stopped at its page cap; listings it did not return are kept",
+                        source.name)
         with self.db.transaction() as tx:
             SourceMapper(tx).record_success(source.id, started)
         logger.info("ingestion %s: %d fetched, %s", source.name, run.fetched, dict(run.counts))
@@ -163,6 +196,38 @@ class IngestionService:
         assert own is not None, "a source record points at an existing listing"
         listing = _root(listings, own)
         return self._refresh(tx, listing, fetched, record.id, collected_at)
+
+    def _remove_missing(self, source: ListingSource, fetched_ids: set[str], run: IngestionRun) -> None:
+        """A complete fetch is everything the source lists now: a listing it no longer returns is
+        removed, as if the source had reported it inactive. It returns if the source lists it again."""
+        with self.db.transaction() as tx:
+            missing = [r for r in SourceRecordMapper(tx).latest_per_external(source.id)
+                       if r.external_id not in fetched_ids]
+        for record in missing:
+            try:
+                with self.db.transaction() as tx:
+                    listings = ListingMapper(tx)
+                    own = listings.lock(record.listing_id)
+                    if own is None:
+                        continue
+                    listing = _root(listings, own)
+                    if SourceRecordMapper(tx).in_fetch(source.id, listing.id, run.started_at):
+                        continue   # another item of this fetch, merged into the same listing, is still listed
+                    if listing.status in _REFRESHABLE and listing.status != "removed":
+                        listings.update(listing.id, {"status": "removed"})
+                        run.counts["removed"] += 1
+            except Exception:
+                logger.exception("ingestion %s: listing of %s was not removed", source.name, record.external_id)
+                run.counts["failed"] += 1
+
+    def _is_due(self, source: ListingSource, now: dt.datetime) -> bool:
+        interval = dt.timedelta(minutes=_interval_minutes(source))
+        with self._guard:
+            failures = self._failures.get(source.id)
+        if failures is not None:
+            retry = min(interval, RETRY_AFTER_FAILURE * 2 ** min(failures.count - 1, 20))
+            return now - failures.last_at >= retry
+        return source.last_run_at is None or now - source.last_run_at >= interval
 
     @staticmethod
     def _refresh(tx: Tx, listing: Listing, fetched: FetchedRecord, record_id: UUID, at: dt.datetime) -> str:
@@ -211,14 +276,13 @@ def _root(listings: ListingMapper, listing: Listing) -> Listing:
     return listing
 
 
-def _is_due(source: ListingSource, now: dt.datetime) -> bool:
-    if source.last_run_at is None:
-        return True
+def _interval_minutes(source: ListingSource) -> float:
+    default = INTERVAL_MINUTES.get(adapter_name(source) or "", DEFAULT_INTERVAL_MINUTES)
     try:
-        minutes = float(source.config.get("interval_minutes", DEFAULT_INTERVAL_MINUTES))
+        minutes = float(source.config.get("interval_minutes", default))
     except (TypeError, ValueError):
-        minutes = DEFAULT_INTERVAL_MINUTES
-    return now - source.last_run_at >= dt.timedelta(minutes=max(minutes, 1.0))
+        minutes = default
+    return max(minutes, 1.0)
 
 
 class Collector:
