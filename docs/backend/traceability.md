@@ -24,8 +24,10 @@ its adapters, `SampleFeedAdapter` (the synthetic Release 1 simulator, with an `o
 `RentCastAdapter` (RentCast's long-term rental listings API, key in `ROOMLY_RENTCAST_API_KEY`).
 `service/ingestion_service.py` holds IngestionService, which stores each fetched record through
 `place_new_record` (the same path as a manual entry) or refreshes the listing it already belongs
-to, and the Collector thread (`ROOMLY_COLLECTOR`, on by default in prod) that runs each enabled
-feed when its `interval_minutes` has passed.
+to, marks removed what a complete fetch no longer returns, and the Collector thread
+(`ROOMLY_COLLECTOR`, on by default in prod) that runs each enabled feed when its `interval_minutes`
+has passed (default hourly, weekly for RentCast). After a failed run the collector retries in 5,
+10, 20… minutes, never more often than the interval, until a run succeeds.
 
 ## Tests
 
@@ -37,7 +39,7 @@ in CI.
 | --- | --- |
 | `test_services` | every use case through HTTP: groups, listings, admin review, search, comparison, rooms, notifications, account deletion |
 | `test_ranking` | explained ranking (R-3.3), stated preferences (R-3.4), commute in the ranking, the per-member fit matrix |
-| `test_ingestion` | the SampleFeed and RentCast adapters (RentCast faked, never called), runs through `POST /admin/ingest`: new, held, merged, updated, removed and restored listings, retries, a failed fetch, the collector's interval |
+| `test_ingestion` | the SampleFeed and RentCast adapters (RentCast faked, never called), runs through `POST /admin/ingest`: new, held, merged, updated, removed and restored listings, removal of what a complete fetch no longer lists, retries, a failed fetch, the collector's interval and backoff |
 | `test_auth` | the account lifecycle and sessions, on both engines |
 | `test_auth_email` | email confirmation, password reset, send throttling, mail failures, the mail client's signature, the 0002 backfill |
 | `test_dto` | validation rules, 422 locations, the OpenAPI document |

@@ -77,12 +77,15 @@ class IngestionRunDTO(DTO):
     """The outcome of one ingestion run of one source (UC-2). ``error`` is set when the fetch failed,
     in which case no listing changed. Counts: created (searchable), excluded (stored, out of search
     scope), held (queued for duplicate review), merged (into a confirmed duplicate), updated,
-    unchanged, removed (the source no longer lists it), restored, skipped and failed."""
+    unchanged, removed (the source reports it inactive or, in a complete fetch, no longer lists it),
+    restored, skipped and failed. ``complete`` is False when the fetch stopped at its page cap
+    (RentCast ``max_pages``): listings it did not return were kept, not removed."""
 
     source_id: UUID
     source_name: str
     started_at: dt.datetime
     fetched: int
+    complete: bool = True
     created: int = 0
     excluded: int = 0
     held: int = 0
@@ -98,4 +101,4 @@ class IngestionRunDTO(DTO):
     @classmethod
     def from_run(cls, run: IngestionRun) -> IngestionRunDTO:
         return cls(source_id=run.source_id, source_name=run.source_name, started_at=run.started_at,
-                   fetched=run.fetched, error=run.error, **dict(run.counts))
+                   fetched=run.fetched, complete=run.complete, error=run.error, **dict(run.counts))

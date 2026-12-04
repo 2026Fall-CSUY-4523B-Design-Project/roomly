@@ -18,6 +18,7 @@ from roomly.service.ingestion_service import IngestionService
 from roomly.service.sources import (
     SAMPLE_CATALOG,
     AdapterRegistry,
+    Fetch,
     FetchError,
     RentCastAdapter,
     SampleFeedAdapter,
@@ -91,7 +92,9 @@ def test_units_lose_their_prefix_and_an_overlong_unit_is_unknown():
 
 @pytest.mark.unit
 def test_sample_feed_is_synthetic_and_has_an_outage_mode():
-    records = SampleFeedAdapter().fetch(source({"adapter": "samplefeed"}))
+    fetch = SampleFeedAdapter().fetch(source({"adapter": "samplefeed"}))
+    records = fetch.records
+    assert fetch.complete
     assert len(records) == len(SAMPLE_CATALOG)
     first = records[0]
     assert first.external_id == "sf-20418" and first.original_url.endswith("sf-20418")
@@ -105,7 +108,7 @@ def test_sample_feed_is_synthetic_and_has_an_outage_mode():
 @pytest.mark.unit
 def test_rentcast_maps_a_listing_and_keeps_no_agent_contact_details():
     fake = FakeRentCast([[rentcast_item()]])
-    [record] = RentCastAdapter("key", fake).fetch(source({"adapter": "rentcast"}))
+    [record] = RentCastAdapter("key", fake).fetch(source({"adapter": "rentcast"})).records
     assert record.values == {
         "address_line": "100 Bedford Ave", "unit": "4B", "borough": "brooklyn", "postal_code": "11211",
         "latitude": 40.7195, "longitude": -73.9566, "advertised_rent_cents": 390_000, "bedrooms": 2,
@@ -130,7 +133,7 @@ def test_rentcast_unknown_values_stay_unknown_and_bad_items_are_dropped():
         rentcast_item(id="", addressLine1="1 Main St"),      # no id: cannot be recognized next time
         rentcast_item(id="c", county="Hudson", city="Hoboken", state="NJ", status="Inactive"),
     ]])
-    records = {r.external_id: r for r in RentCastAdapter("key", fake).fetch(source({"adapter": "rentcast"}))}
+    records = {r.external_id: r for r in RentCastAdapter("key", fake).fetch(source({"adapter": "rentcast"})).records}
     assert set(records) == {"a", "c"}
     a = records["a"].values
     assert a["unit"] is None and a["area_sqft"] is None and a["advertised_rent_cents"] is None
@@ -143,12 +146,17 @@ def test_rentcast_unknown_values_stay_unknown_and_bad_items_are_dropped():
 def test_rentcast_pages_until_a_short_page_within_max_pages():
     items = [rentcast_item(id=f"id-{n}") for n in range(5)]
     fake = FakeRentCast([items[:2], items[2:4], items[4:]])
-    records = RentCastAdapter("key", fake).fetch(source({"adapter": "rentcast", "limit": 2, "max_pages": 5}))
-    assert [r.external_id for r in records] == [f"id-{n}" for n in range(5)] and len(fake.requests) == 3
+    fetch = RentCastAdapter("key", fake).fetch(source({"adapter": "rentcast", "limit": 2, "max_pages": 5}))
+    assert [r.external_id for r in fetch.records] == [f"id-{n}" for n in range(5)] and len(fake.requests) == 3
+    assert fetch.complete       # the last page was short: that is everything
 
     capped = FakeRentCast([items[:2], items[2:4], items[4:]])
-    records = RentCastAdapter("key", capped).fetch(source({"adapter": "rentcast", "limit": 2, "max_pages": 2}))
-    assert len(records) == 4 and len(capped.requests) == 2      # each page is a billed request
+    fetch = RentCastAdapter("key", capped).fetch(source({"adapter": "rentcast", "limit": 2, "max_pages": 2}))
+    assert len(fetch.records) == 4 and len(capped.requests) == 2      # each page is a billed request
+    assert not fetch.complete   # stopped on a full page: there may be more
+
+    exact = FakeRentCast([items[:2], items[2:4]])    # a full last page, then nothing (404 or empty)
+    assert RentCastAdapter("key", exact).fetch(source({"adapter": "rentcast", "limit": 2, "max_pages": 5})).complete
 
 
 @pytest.mark.unit
@@ -160,7 +168,7 @@ def test_rentcast_failures_are_fetch_errors_and_no_match_is_empty():
         RentCastAdapter("bad", unauthorized).fetch(source({"adapter": "rentcast"}))
     with pytest.raises(FetchError, match="429"):
         RentCastAdapter("key", FakeRentCast(status=429)).fetch(source({"adapter": "rentcast"}))
-    assert RentCastAdapter("key", FakeRentCast(status=404)).fetch(source({"adapter": "rentcast"})) == []
+    assert RentCastAdapter("key", FakeRentCast(status=404)).fetch(source({"adapter": "rentcast"})).records == []
 
 
 @pytest.mark.unit
@@ -358,3 +366,97 @@ def test_the_collector_runs_only_sources_whose_interval_has_passed(client, db): 
     assert [r.source_name for r in ingestion.run_due()] == ["Hourly"]
     with db.transaction() as tx:
         assert SourceMapper(tx).find(hourly["id"]).last_run_at == T0 + dt.timedelta(minutes=61)
+
+
+class ListedFeed:
+    """A SampleFeed that lists only some of its catalog."""
+
+    def __init__(self, ids: set[str]) -> None:
+        self.ids = ids
+
+    def fetch(self, source):
+        return Fetch([SampleFeedAdapter._record(item) for item in SAMPLE_CATALOG if item["id"] in self.ids])
+
+
+@pytest.mark.integration
+def test_a_complete_fetch_removes_what_the_source_no_longer_lists_and_a_capped_one_does_not(client, db):  # noqa: F811
+    headers = admin(client, db)
+    rentcast = feed(client, headers, "RentCast", {"adapter": "rentcast", "max_pages": 1})
+    a, b = rentcast_item(), rentcast_item(id="b", addressLine1="200 Bedford Ave", formattedAddress="200 Bedford Ave")
+    fake = FakeRentCast([[a, b]])
+    client.app.state.services.ingestion.adapters = AdapterRegistry("key", fake)
+    at(client, T0)
+    [run] = ingest(client, headers)
+    assert run["created"] == 2 and run["complete"] is True
+    both = search_ids(client)
+
+    # b is gone from the source, which never said it went inactive: the complete fetch removes it.
+    fake.pages = [[a]]
+    at(client, T0 + dt.timedelta(days=1))
+    [run] = ingest(client, headers)
+    assert run["removed"] == 1 and run["unchanged"] == 1
+    [kept] = search_ids(client)
+    [gone] = both - {kept}
+    assert client.get(f"/listings/{gone}").json()["status"] == "removed"
+
+    # Listed again: it comes back. A second run without it removes it again, but only once.
+    fake.pages = [[a, b]]
+    at(client, T0 + dt.timedelta(days=2))
+    assert ingest(client, headers)[0]["restored"] == 1 and search_ids(client) == both
+
+    # A fetch cut short by the page cap may have missed b on a page it did not read: nothing is removed.
+    client.patch(f"/admin/sources/{rentcast['id']}", json={"config": {"adapter": "rentcast", "limit": 1, "max_pages": 1}},
+                 headers=headers)
+    fake.pages = [[a], [b]]
+    at(client, T0 + dt.timedelta(days=3))
+    [run] = ingest(client, headers)
+    assert run["complete"] is False and run["removed"] == 0 and search_ids(client) == both
+
+
+@pytest.mark.integration
+def test_a_merged_listing_stays_while_another_of_its_items_is_listed(client, db):  # noqa: F811
+    headers = admin(client, db)
+    feed(client, headers, "SampleFeed", {"adapter": "samplefeed"})
+    at(client, T0)
+    ingest(client, headers)
+    [candidate] = client.get("/admin/duplicates", headers=headers).json()["items"]   # sf-20420 and sf-20421
+    assert client.post(f"/admin/duplicates/{candidate['id']}/merge", headers=headers).status_code == 200
+    before = search_ids(client)
+
+    every = {item["id"] for item in SAMPLE_CATALOG}
+    client.app.state.services.ingestion.adapters.adapters["samplefeed"] = ListedFeed(every - {"sf-20420", "sf-20425"})
+    at(client, T0 + dt.timedelta(hours=1))
+    [run] = ingest(client, headers)
+    assert run["removed"] == 1                 # St. George; the Harlem listing still has sf-20421
+    assert len(before - search_ids(client)) == 1
+
+
+@pytest.mark.integration
+def test_the_collector_backs_off_after_failures_and_runs_rentcast_weekly(client, db):  # noqa: F811
+    headers = admin(client, db)
+    feed(client, headers, "Hourly RentCast", {"adapter": "rentcast", "interval_minutes": 60})
+    ingestion: IngestionService = client.app.state.services.ingestion
+    ingestion.adapters = AdapterRegistry("key", FakeRentCast(status=500))
+
+    def due(minutes):
+        ingestion.clock = lambda: T0 + dt.timedelta(minutes=minutes)
+        return [r.error is None for r in ingestion.run_due()]
+
+    assert due(0) == [False]                     # fails: retry in 5 minutes, then 10, 20, 40 ...
+    assert due(4) == [] and due(5) == [False]
+    assert due(14) == [] and due(15) == [False]
+    assert due(34) == [] and due(35) == [False]
+    assert due(74) == [] and due(75) == [False]
+    assert due(134) == [] and due(135) == [False]  # ... but never less often than the interval (60)
+    ingestion.adapters = AdapterRegistry("key", FakeRentCast([[rentcast_item()]]))
+    assert due(194) == [] and due(195) == [True]   # recovered: back on its interval
+    assert due(254) == [] and due(255) == [True]
+
+    # A RentCast source without an interval runs weekly; RentCast's free plan is 50 requests a month.
+    feed(client, headers, "Weekly RentCast", {"adapter": "rentcast"})
+    ingestion.clock = lambda: T0 + dt.timedelta(days=1)
+    assert [r.source_name for r in ingestion.run_due()] == ["Hourly RentCast", "Weekly RentCast"]
+    ingestion.clock = lambda: T0 + dt.timedelta(days=7, minutes=-1)
+    assert [r.source_name for r in ingestion.run_due()] == ["Hourly RentCast"]
+    ingestion.clock = lambda: T0 + dt.timedelta(days=8)
+    assert "Weekly RentCast" in [r.source_name for r in ingestion.run_due()]
