@@ -11,12 +11,14 @@ from roomly.service.account_service import AccountService
 from roomly.service.admin_service import AdminService
 from roomly.service.comparison_service import ComparisonService
 from roomly.service.group_service import GroupService
+from roomly.service.ingestion_service import IngestionService
 from roomly.service.listing_service import ListingService
 from roomly.service.mailer import Mailer
 from roomly.service.notification_service import NotificationService
 from roomly.service.room_service import RoomService
 from roomly.service.routing import CommuteEstimator, RoutingClient, RoutingSimulator
 from roomly.service.search_service import SearchService
+from roomly.service.sources import AdapterRegistry
 
 
 @dataclass(frozen=True)
@@ -29,9 +31,11 @@ class Services:
     comparison: ComparisonService
     room: RoomService
     notification: NotificationService
+    ingestion: IngestionService
 
     @classmethod
-    def build(cls, db: Database, mailer: Mailer | None = None, routing: RoutingClient | None = None) -> Services:
+    def build(cls, db: Database, mailer: Mailer | None = None, routing: RoutingClient | None = None,
+              adapters: AdapterRegistry | None = None) -> Services:
         commutes = CommuteEstimator(routing or RoutingSimulator())
         return cls(
             account=AccountService(db, mailer),
@@ -42,4 +46,5 @@ class Services:
             comparison=ComparisonService(db, commutes),
             room=RoomService(db),
             notification=NotificationService(db),
+            ingestion=IngestionService(db, adapters or AdapterRegistry()),
         )

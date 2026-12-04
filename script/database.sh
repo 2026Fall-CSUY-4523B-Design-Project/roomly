@@ -5,6 +5,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$ROOT/db/data"
 PORT="${ROOMLY_DB_PORT:-5433}"
+# On macOS, postgres refuses to start ("postmaster became multithreaded during startup") when no
+# valid locale is set in the environment. Default to en_US.UTF-8; an LC_ALL you set yourself wins.
+export LC_ALL="${LC_ALL:-en_US.UTF-8}"
 PG_BIN="$(brew --prefix postgresql@18 2>/dev/null || true)/bin"
 [ -x "$PG_BIN/postgres" ] || PG_BIN="$(dirname "$(command -v postgres)")"
 

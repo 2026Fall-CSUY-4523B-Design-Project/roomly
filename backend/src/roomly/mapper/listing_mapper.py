@@ -194,6 +194,19 @@ class SourceMapper(Mapper):
         params = {"id": source_id, "name": name, "enabled": enabled, "config": None if config is None else jsonb(config)}
         return self._one(ListingSource, sql, params)
 
+    def list_enabled_feeds(self) -> list[ListingSource]:
+        sql = f"SELECT {_SOURCE} FROM listing_source WHERE kind = 'feed' AND enabled ORDER BY name"
+        return self._all(ListingSource, sql)
+
+    def record_success(self, source_id: UUID, at: dt.datetime) -> None:
+        self._exec("UPDATE listing_source SET last_run_at = %(at)s, last_error = NULL WHERE id = %(id)s",
+                   {"id": source_id, "at": at})
+
+    def record_failure(self, source_id: UUID, error: str) -> None:
+        """A failed fetch keeps ``last_run_at``, so the listings show when they were last collected (UC-2 alt. 2)."""
+        self._exec("UPDATE listing_source SET last_error = %(error)s WHERE id = %(id)s",
+                   {"id": source_id, "error": error[:500]})
+
 
 class SourceRecordMapper(Mapper):
     def insert(
@@ -220,6 +233,20 @@ class SourceRecordMapper(Mapper):
 
     def find(self, record_id: UUID) -> SourceRecord | None:
         return self._one(SourceRecord, f"SELECT {_RECORD} FROM source_record WHERE id = %(id)s", {"id": record_id})
+
+    def attach(self, record_id: UUID, listing_id: UUID) -> SourceRecord:
+        sql = f"UPDATE source_record SET listing_id = %(listing)s WHERE id = %(id)s RETURNING {_RECORD}"
+        record = self._one(SourceRecord, sql, {"id": record_id, "listing": listing_id})
+        assert record is not None
+        return record
+
+    def latest_for_external(self, source_id: UUID, external_id: str) -> SourceRecord | None:
+        """The last fetch of one item of one source, to recognize it when the feed sends it again."""
+        sql = f"""
+            SELECT {_RECORD} FROM source_record
+             WHERE source_id = %(source)s AND external_id = %(external)s
+             ORDER BY collected_at DESC LIMIT 1"""
+        return self._one(SourceRecord, sql, {"source": source_id, "external": external_id})
 
     def latest_for_listing(self, listing_id: UUID) -> SourceRecord | None:
         sql = f"SELECT {_RECORD} FROM source_record WHERE listing_id = %(id)s ORDER BY collected_at DESC LIMIT 1"

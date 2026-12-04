@@ -1,12 +1,13 @@
 """Listing cards, manual Listing Submission and data reports (R-2.1, R-2.2, R-2.3).
 
-Feed ingestion (IngestionService, SourceAdapter, the SampleFeed simulator) reuses
-``normalize_address`` / ``in_search_scope`` / ``hold_if_possible_duplicate`` when it lands.
+Every entry channel stores its records through ``place_new_record``: manual submission here,
+feed ingestion in ``ingestion_service``, so a listing is treated the same whatever its channel.
 """
 
 import datetime as dt
+from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from roomly.db import Database, Tx
@@ -19,7 +20,7 @@ from roomly.dto.listing import (
     ReportRequest,
     SourceRefDTO,
 )
-from roomly.entity import Listing, ListingSource, User
+from roomly.entity import Listing, ListingSource, SourceRecord, User
 from roomly.mapper.listing_mapper import (
     DuplicateMapper,
     ListingMapper,
@@ -88,10 +89,13 @@ def _json_value(value: Any) -> Any:
     return value
 
 
-def merge_listings(tx: Tx, survivor: Listing, newcomer: Listing, first_record: UUID, second_record: UUID) -> None:
+def merge_listings(tx: Tx, survivor: Listing, newcomer: Listing, first_record: UUID, second_record: UUID,
+                   assumed: frozenset[str] = frozenset()) -> None:
     """Fill the survivor's Unknown values and record disagreements, then mark the other listing merged.
 
     Source records never move: the merged listing points at the survivor, whose card shows both.
+    ``assumed`` names the newcomer's values that are an adapter's default, not reported by its
+    source: they may fill an Unknown but never count as a disagreement.
     """
     update: dict[str, Any] = {}
     conflicts: dict[str, Any] = dict(survivor.conflicts)
@@ -99,7 +103,7 @@ def merge_listings(tx: Tx, survivor: Listing, newcomer: Listing, first_record: U
         mine, theirs = getattr(survivor, field), getattr(newcomer, field)
         if mine is None and theirs is not None:
             update[field] = theirs
-        elif mine is not None and theirs is not None and mine != theirs:
+        elif mine is not None and theirs is not None and mine != theirs and field not in assumed:
             rows = conflicts.get(field, [])
             if not any(row.get("value") == _json_value(theirs) for row in rows):
                 conflicts[field] = [
@@ -133,47 +137,16 @@ class ListingService:
 
     def submit_manual(self, user: User, req: ManualListingRequest) -> ListingCardDTO:
         """UC-2 basic flow for a manual entry: store the record, normalize, check for duplicates."""
-        address = normalize_address(req.address_line)
         values = req.model_dump(exclude={"original_url"}, mode="python")
-        values["address_line"] = address
+        values["address_line"] = normalize_address(req.address_line)
         values["is_synthetic"] = False
-        now = dt.datetime.now(dt.UTC)
         with self.db.transaction() as tx:
-            listings = ListingMapper(tx)
-            scored = sorted(((match_confidence(c, values), c) for c in
-                             listings.find_same_unit(req.postal_code, address, req.unit)),
-                            key=lambda pair: pair[0], reverse=True)
-            confirmed = scored[0][1] if scored and scored[0][0] >= CONFIRMED_CONFIDENCE else None
-            values["status"] = "under_review" if scored and confirmed is None else (
-                "searchable" if _scope_values(values) else "excluded")
-            listing = listings.insert(values)
-
-            source = self._manual_source(tx)
-            record = SourceRecordMapper(tx).insert(
-                source_id=source.id, listing_id=listing.id, external_id=uuid4().hex,
-                original_url=req.original_url, collected_at=now, raw_values=req.model_dump(mode="json"),
-                submitted_by=user.id)
-            assert record is not None, "a fresh external_id cannot collide"
-            if req.advertised_rent_cents is not None:
-                PriceHistoryMapper(tx).insert(listing.id, record.id, req.advertised_rent_cents, now)
-
-            duplicates = DuplicateMapper(tx)
-            if confirmed is not None:
-                # R-2.3: a confirmed same-unit record merges at once. The pair is kept as an
-                # already-merged candidate, so an administrator can still split it.
-                confidence, survivor = scored[0]
-                previous = SourceRecordMapper(tx).latest_for_listing(survivor.id)
-                merge_listings(tx, survivor, listing, previous.id if previous else record.id, record.id)
-                if previous is not None and not duplicates.exists_pair(previous.id, record.id):
-                    duplicates.insert(previous.id, record.id, confidence, status="merged")
-                current = ListingMapper(tx).find(survivor.id)
-                assert current is not None
-                return self._card(tx, current)
-            for confidence, candidate in scored:
-                previous = SourceRecordMapper(tx).latest_for_listing(candidate.id)
-                if previous is not None and not duplicates.exists_pair(previous.id, record.id):
-                    duplicates.insert(previous.id, record.id, confidence)
-            return self._card(tx, listing)
+            placed = place_new_record(
+                tx, source=self._manual_source(tx), values=values, external_id=uuid4().hex,
+                original_url=req.original_url, collected_at=dt.datetime.now(dt.UTC),
+                raw_values=req.model_dump(mode="json"), submitted_by=user.id)
+            assert placed is not None, "a fresh external_id cannot collide"
+            return self._card(tx, placed.listing)
 
     def report(self, user: User, listing_id: UUID, req: ReportRequest) -> ReportDTO:
         with self.db.transaction() as tx:
@@ -204,3 +177,63 @@ class ListingService:
 def _scope_values(values: dict[str, object]) -> bool:
     borough, min_lease_days = values.get("borough"), values.get("min_lease_days")
     return borough is not None and isinstance(min_lease_days, int) and min_lease_days >= MIN_LEASE_DAYS
+
+
+@dataclass(frozen=True)
+class Placement:
+    """Where a new record ended up. ``listing`` is the card to show: the survivor after a merge."""
+
+    listing: Listing
+    record: SourceRecord
+    outcome: Literal["created", "excluded", "held", "merged"]
+
+
+def place_new_record(
+    tx: Tx, *, source: ListingSource, values: dict[str, Any], external_id: str, original_url: str | None,
+    collected_at: dt.datetime, raw_values: dict[str, Any], submitted_by: UUID | None,
+    assumed: frozenset[str] = frozenset(),
+) -> Placement | None:
+    """The shared path of every entry channel (UC-2 steps 2 to 5): store the source record, create
+    the listing, and run the duplicate check. ``values`` are normalized listing columns.
+
+    A confirmed same-unit match merges at once; an uncertain one holds the newcomer for review;
+    otherwise the listing is searchable when it is in scope (R-2.1, R-2.3). Returns None when the
+    same fetch (source, external id, collection time) was already stored: a retry (R-2.4).
+    """
+    listings = ListingMapper(tx)
+    scored = sorted(((match_confidence(c, values), c) for c in
+                     listings.find_same_unit(values.get("postal_code"), values["address_line"], values.get("unit"))),
+                    key=lambda pair: pair[0], reverse=True)
+    confirmed = scored[0][1] if scored and scored[0][0] >= CONFIRMED_CONFIDENCE else None
+    in_scope = _scope_values(values)
+    values = {**values, "status": "under_review" if scored and confirmed is None else (
+        "searchable" if in_scope else "excluded")}
+
+    records = SourceRecordMapper(tx)
+    record = records.insert(
+        source_id=source.id, listing_id=None, external_id=external_id, original_url=original_url,
+        collected_at=collected_at, raw_values=raw_values, submitted_by=submitted_by)
+    if record is None:
+        return None
+    listing = listings.insert(values)
+    record = records.attach(record.id, listing.id)
+    if values.get("advertised_rent_cents") is not None:
+        PriceHistoryMapper(tx).insert(listing.id, record.id, values["advertised_rent_cents"], collected_at)
+
+    duplicates = DuplicateMapper(tx)
+    if confirmed is not None:
+        # R-2.3: a confirmed same-unit record merges at once. The pair is kept as an
+        # already-merged candidate, so an administrator can still split it.
+        confidence, survivor = scored[0]
+        previous = records.latest_for_listing(survivor.id)
+        merge_listings(tx, survivor, listing, previous.id if previous else record.id, record.id, assumed)
+        if previous is not None and not duplicates.exists_pair(previous.id, record.id):
+            duplicates.insert(previous.id, record.id, confidence, status="merged")
+        current = listings.find(survivor.id)
+        assert current is not None
+        return Placement(current, record, "merged")
+    for confidence, candidate in scored:
+        previous = records.latest_for_listing(candidate.id)
+        if previous is not None and not duplicates.exists_pair(previous.id, record.id):
+            duplicates.insert(previous.id, record.id, confidence)
+    return Placement(listing, record, "held" if scored else "created" if in_scope else "excluded")

@@ -13,6 +13,7 @@ from roomly.controller.base import CurrentUser, Limit, Offset, Svc
 from roomly.dto.admin import (
     CreateSourceRequest,
     DuplicateDTO,
+    IngestionRunDTO,
     ResolveReportRequest,
     SourceDTO,
     UpdateSourceRequest,
@@ -39,6 +40,13 @@ def create_source(req: CreateSourceRequest, user: CurrentUser, svc: Svc) -> Sour
 @router.patch("/sources/{source_id}", summary="Enable, disable, rename or reconfigure a source")
 def update_source(source_id: UUID, req: UpdateSourceRequest, user: CurrentUser, svc: Svc) -> SourceDTO:
     return svc.admin.update_source(user, source_id, req)
+
+
+@router.post("/ingest", summary="Run ingestion now: one feed source, or every enabled feed")
+def ingest(user: CurrentUser, svc: Svc, source_id: UUID | None = None) -> list[IngestionRunDTO]:
+    """Fetches each source through its adapter and stores what changed. A source that cannot be
+    read reports ``error`` and keeps its listings and ``last_run_at`` as they were."""
+    return [IngestionRunDTO.from_run(run) for run in svc.ingestion.run(user, source_id)]
 
 
 @router.get("/duplicates", summary="The duplicate review queue")

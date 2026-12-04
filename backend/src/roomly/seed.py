@@ -37,6 +37,10 @@ from roomly.service.comparison_service import snapshot
 
 PASSWORD = "roomly1234"
 DOMAIN = "@roomly.test"
+# The demo administrator signs in with a short username instead of an email address. The seed is
+# for development only (main() refuses prod), so this weak login never reaches a real deployment.
+ADMIN_LOGIN = "admin"
+ADMIN_PASSWORD = "admin"
 NOW = dt.datetime.now(dt.UTC)
 
 # Children first: reset must not fight a foreign key.
@@ -78,8 +82,8 @@ def seed(tx: Tx) -> dict[str, int]:
     alex = _user(tx, "alex", "Alex Rivera")
     sam = _user(tx, "sam", "Sam Okafor")
     priya = _user(tx, "priya", "Priya Nair")
-    _user(tx, "admin", "Roomly Admin")
-    UserMapper(tx).set_role("admin" + DOMAIN, "admin")
+    UserMapper(tx).insert(ADMIN_LOGIN, password_hash(ADMIN_PASSWORD), "Roomly Admin", verified=True)
+    UserMapper(tx).set_role(ADMIN_LOGIN, "admin")
     UserMapper(tx).update_notification_settings(
         maya, kinds=list(NotificationSettingsDTO().kinds), email=True, digest=False,
         quiet_start=dt.time(22, 0), quiet_end=dt.time(7, 0))
@@ -87,7 +91,7 @@ def seed(tx: Tx) -> dict[str, int]:
     sources = SourceMapper(tx)
     feed = sources.find_by_name("SampleFeed") or sources.insert(
         "SampleFeed", "feed", enabled=True, is_synthetic=True,
-        config={"url": "https://samplefeed.example/feed.json", "interval_minutes": 60})
+        config={"adapter": "samplefeed", "url": "https://samplefeed.example/feed.json", "interval_minutes": 60})
     sources.find_by_name("Manual entry") or sources.insert(
         "Manual entry", "manual", enabled=True, is_synthetic=False, config={})
 
@@ -257,11 +261,11 @@ def main(argv: list[str] | None = None) -> int:
 
     print("seeded " + ", ".join(f"{count} {name}" for name, count in counts.items()))
     print()
-    print("sign in with any of these (password: roomly1234):")
+    print(f"sign in with any of these (password: {PASSWORD}):")
     for email, role in (("maya", "owner of Bushwick crew"), ("alex", "member"),
-                        ("sam", "member"), ("priya", "owner of Astoria search"),
-                        ("admin", "administrator")):
+                        ("sam", "member"), ("priya", "owner of Astoria search")):
         print(f"  {email + DOMAIN:<22} {role}")
+    print(f"administrator: username {ADMIN_LOGIN}, password {ADMIN_PASSWORD}")
     return 0
 
 

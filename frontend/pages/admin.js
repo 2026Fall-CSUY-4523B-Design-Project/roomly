@@ -11,25 +11,54 @@ import { formatAmenity, formatListingValue } from "@/lib/format";
 const TABS = [["sources", "Sources"], ["duplicates", "Duplicate review"], ["reports", "Data reports"]];
 const when = value => value ? new Date(value).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }) : "Never";
 
+// Feed adapters the backend knows (service/sources.py). RentCast's free plan has 50 requests a
+// month and one run is one request per page, so a new RentCast source runs weekly by default.
+const ADAPTERS = {
+  samplefeed: { label: "SampleFeed simulator", synthetic: true, config: { adapter: "samplefeed", interval_minutes: 60 } },
+  rentcast: { label: "RentCast", synthetic: false, config: { adapter: "rentcast", interval_minutes: 10080, max_pages: 1 } },
+};
+const RUN_COUNTS = [["created", "new"], ["updated", "updated"], ["held", "held for review"], ["merged", "merged"],
+  ["excluded", "out of scope"], ["removed", "removed"], ["restored", "restored"], ["failed", "failed"]];
+
+function runSummary(run) {
+  if (run.error) return `${run.source_name}: ${run.error}`;
+  const parts = RUN_COUNTS.filter(([key]) => run[key]).map(([key, label]) => `${run[key]} ${label}`);
+  return `${run.source_name}: ${run.fetched} fetched${parts.length ? `, ${parts.join(", ")}` : ", nothing changed"}.`;
+}
+
 function Sources() {
   const load = useCallback(request => request("/admin/sources"), []);
   const state = useGroupData(load);
   const [adding, setAdding] = useState(false);
+  const [kind, setKind] = useState("feed");
+  const [adapter, setAdapter] = useState("samplefeed");
+  const [results, setResults] = useState([]);
 
   function add(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
+    const feed = data.get("kind") === "feed";
     state.run(async request => {
       await request("/admin/sources", { method: "POST", body: {
         name: data.get("name").trim(), kind: data.get("kind"),
         enabled: data.has("enabled"), is_synthetic: data.has("synthetic"),
+        config: feed ? ADAPTERS[data.get("adapter")].config : {},
       } });
       form.reset();
+      setKind("feed");
+      setAdapter("samplefeed");
       setAdding(false);
       state.refresh();
     });
   }
+  const ingest = source => state.run(async request => {
+    setResults([]);
+    const query = source ? `?source_id=${encodeURIComponent(source.id)}` : "";
+    setResults(await request(`/admin/ingest${query}`, { method: "POST" }));
+    state.refresh();
+  });
+  const feeds = (state.data || []).filter(source => source.kind === "feed" && source.enabled);
   const toggle = source => state.run(async request => {
     await request(`/admin/sources/${source.id}`, { method: "PATCH", body: { enabled: !source.enabled } });
     state.refresh();
@@ -38,17 +67,28 @@ function Sources() {
   return <section className="card admin-panel" aria-labelledby="sources-heading">
     <div className="admin-panel-head">
       <h2 id="sources-heading">Listing sources</h2>
-      <button type="button" className="button secondary" onClick={() => setAdding(v => !v)}>{adding ? "Cancel" : "Add source"}</button>
+      <div className="admin-actions">
+        <button type="button" className="button secondary" disabled={state.pending || !feeds.length} onClick={() => ingest(null)}>
+          {state.pending ? "Working…" : "Run all feeds"}</button>
+        <button type="button" className="button secondary" onClick={() => setAdding(v => !v)}>{adding ? "Cancel" : "Add source"}</button>
+      </div>
     </div>
     <Feedback state={state} />
+    {results.length > 0 && <ul role="status" className="admin-run-results">
+      {results.map(run => <li key={run.source_id} className={run.error ? "group-alert" : undefined}>{runSummary(run)}</li>)}
+    </ul>}
     {adding && <form className="admin-form" onSubmit={add}>
       <fieldset disabled={state.pending}>
         <label>Name <input name="name" required maxLength={80} /></label>
-        <label>Kind <select name="kind" defaultValue="feed">
+        <label>Kind <select name="kind" value={kind} onChange={event => setKind(event.target.value)}>
           <option value="feed">Feed</option><option value="url">URL</option><option value="manual">Manual</option>
         </select></label>
+        {kind === "feed" && <label>Adapter <select name="adapter" value={adapter} onChange={event => setAdapter(event.target.value)}>
+          {Object.entries(ADAPTERS).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
+        </select></label>}
         <label><input type="checkbox" name="enabled" defaultChecked /> Enabled</label>
-        <label><input type="checkbox" name="synthetic" defaultChecked /> Synthetic data</label>
+        <label><input key={adapter} type="checkbox" name="synthetic" defaultChecked={kind !== "feed" || ADAPTERS[adapter].synthetic} /> Synthetic data</label>
+        {kind === "feed" && adapter === "rentcast" && <p className="muted">RentCast needs ROOMLY_RENTCAST_API_KEY on the server. Each page fetched is one request of your monthly RentCast quota.</p>}
         <button className="button">Save source</button>
       </fieldset>
     </form>}
@@ -60,8 +100,10 @@ function Sources() {
         <td>{source.enabled ? "Enabled" : "Disabled"}</td>
         <td>{when(source.last_run_at)}</td>
         <td>{source.last_error || "—"}</td>
-        <td><button type="button" className="button secondary" disabled={state.pending} onClick={() => toggle(source)}>
-          {source.enabled ? "Disable" : "Enable"}</button></td>
+        <td className="admin-row-actions">
+          {source.kind === "feed" && source.enabled && <button type="button" className="button secondary" disabled={state.pending} onClick={() => ingest(source)}>Run now</button>}
+          <button type="button" className="button secondary" disabled={state.pending} onClick={() => toggle(source)}>
+            {source.enabled ? "Disable" : "Enable"}</button></td>
       </tr>)}</tbody>
     </table> : <p className="muted">No sources yet.</p>)}
   </section>;
