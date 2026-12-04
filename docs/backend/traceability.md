@@ -7,15 +7,25 @@ Every SSDS use case has the same four pieces, one per layer:
 | UC-1 Login | `account_controller` | `AccountService` | `account_mapper` | `dto/account` |
 | UC-1 Group Management | `group_controller` | `GroupService` | `group_mapper` | `dto/group` |
 | UC-2 Listing Submission | `listing_controller` | `ListingService` | `listing_mapper` | `dto/listing` |
-| UC-2 Listing Administration | `admin_controller` | `AdminService` | `listing_mapper` | `dto/admin` |
-| UC-3 Search and Ranking | `search_controller` | `SearchService` | `search_mapper`, `listing_mapper` | `dto/search` |
+| UC-2 Listing Administration | `admin_controller` | `AdminService`, `IngestionService` | `listing_mapper` | `dto/admin` |
+| UC-3 Search and Ranking | `search_controller` | `SearchService`, `RankingService` | `search_mapper`, `listing_mapper` | `dto/search` |
 | UC-4 Comparison | `comparison_controller` | `ComparisonService` | `comparison_mapper` | `dto/comparison` |
 | UC-5 Group Discussion | `room_controller` | `RoomService` | `room_mapper` | `dto/room` |
 | UC-6 Notifications | `notification_controller` | `NotificationService` | `notification_mapper` | `dto/notification` |
 
 `service/access.py` holds the current-membership check every group, comparison and room action
 re-runs inside its transaction. `service/notification_events.py` creates message alerts in the
-posting transaction, so the message and its notifications commit together.
+posting transaction, so the message and its notifications commit together. `service/routing.py`
+holds the RoutingClient, its RoutingSimulator (`ROOMLY_ROUTING`: `normal`, `slow` or `outage`) and
+the CommuteEstimator that search, ranking and comparison use for commute times (R-3.5).
+
+Feed ingestion (UC-2, R-2.1 to R-2.4): `service/sources.py` holds the SourceAdapter interface and
+its adapters, `SampleFeedAdapter` (the synthetic Release 1 simulator, with an `outage` mode) and
+`RentCastAdapter` (RentCast's long-term rental listings API, key in `ROOMLY_RENTCAST_API_KEY`).
+`service/ingestion_service.py` holds IngestionService, which stores each fetched record through
+`place_new_record` (the same path as a manual entry) or refreshes the listing it already belongs
+to, and the Collector thread (`ROOMLY_COLLECTOR`, on by default in prod) that runs each enabled
+feed when its `interval_minutes` has passed.
 
 ## Tests
 
@@ -26,6 +36,8 @@ in CI.
 | File | Covers |
 | --- | --- |
 | `test_services` | every use case through HTTP: groups, listings, admin review, search, comparison, rooms, notifications, account deletion |
+| `test_ranking` | explained ranking (R-3.3), stated preferences (R-3.4), commute in the ranking, the per-member fit matrix |
+| `test_ingestion` | the SampleFeed and RentCast adapters (RentCast faked, never called), runs through `POST /admin/ingest`: new, held, merged, updated, removed and restored listings, retries, a failed fetch, the collector's interval |
 | `test_auth` | the account lifecycle and sessions, on both engines |
 | `test_auth_email` | email confirmation, password reset, send throttling, mail failures, the mail client's signature, the 0002 backfill |
 | `test_dto` | validation rules, 422 locations, the OpenAPI document |
@@ -37,10 +49,18 @@ HTTP-level tests use FastAPI's `TestClient`.
 
 ## Remaining work
 
-- The SampleFeed collector job and its source adapters, so listings arrive without manual entry.
-- Explained ranking scores (R-3.3) and commute routing (R-3.5); search currently orders by the
-  requested sort and commute columns stay Unknown.
-- Live room push over WebSocket (R-5) and the email/digest worker behind
-  `notification.email_status = 'pending'`.
-- Importing a listing from a URL, personal data export, and the per-member group fit matrix.
-- A way to grant the administrator role (today: `UPDATE app_user SET role = 'admin'`).
+SSDS v3.1 §15 lists these as not built yet, together with feed ingestion, which is now built
+(above); the SSDS still needs that update.
+
+- Importing a listing from a URL (UrlAdapter, R-2.1).
+- Address lookup: GeocodingClient and its simulator. Commute destinations take coordinates
+  until it exists.
+- The map view (R-3.2).
+- Live room push over WebSocket (R-5, IF-02), through the PushGateway.
+- Alerts for new saved-search matches, price changes and removed listings (R-6.1); only message
+  alerts are created today. Ingestion now records the events these alerts need (new listings,
+  price-history points, listings marked `removed`), but creates no notification yet.
+- The DeliveryWorker: email and digest delivery behind `notification.email_status = 'pending'`.
+- Personal data export.
+- A way to grant the administrator role. The seed creates the administrator `admin` (password `admin`);
+  any other account needs `UPDATE app_user SET role = 'admin'`.

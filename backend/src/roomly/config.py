@@ -25,6 +25,8 @@ class Settings:
     mail_secret: str | None = field(default=None, repr=False)
     app_url: str = "http://localhost:3000"   # where the log mailer says the links point
     routing: str = "normal"              # RoutingSimulator mode (IF-11): normal, slow or outage
+    collector: bool = False              # run due feed sources on a timer thread (SSDS §12)
+    rentcast_api_key: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> Settings:
@@ -42,8 +44,20 @@ class Settings:
             migrations_dir=Path(environ.get("ROOMLY_MIGRATIONS_DIR", _REPO_MIGRATIONS)),
             sqlite_fallback=_fallback(environ.get("ROOMLY_SQLITE_FALLBACK"), prod),
             routing=environ.get("ROOMLY_ROUTING", "normal"),
+            collector=_switch(environ.get("ROOMLY_COLLECTOR"), default=prod, name="ROOMLY_COLLECTOR"),
+            rentcast_api_key=environ.get("ROOMLY_RENTCAST_API_KEY") or None,
             **_mail(environ, prod),
         )
+
+
+def _switch(value: str | None, *, default: bool, name: str) -> bool:
+    if value is None or value.strip() == "":
+        return default
+    if value.strip().lower() in ("on", "true", "1", "yes"):
+        return True
+    if value.strip().lower() in ("off", "false", "0", "no"):
+        return False
+    raise ValueError(f"{name} must be 'on' or 'off', got {value!r}")
 
 
 def _fallback(value: str | None, prod: bool) -> Path | None:

@@ -1,7 +1,7 @@
 """DTOs for Listing Administration (UC-2, R-2.3, R-2.4)."""
 
 import datetime as dt
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
 from pydantic import Field, StrictBool
@@ -9,6 +9,9 @@ from pydantic import Field, StrictBool
 from roomly.dto.base import DTO
 from roomly.dto.listing import ListingSummaryDTO
 from roomly.entity import ListingSource
+
+if TYPE_CHECKING:
+    from roomly.service.ingestion_service import IngestionRun
 
 SourceKind = Literal["feed", "url", "manual"]
 
@@ -68,3 +71,31 @@ class DuplicateDTO(DTO):
 
 class ResolveReportRequest(DTO):
     status: Literal["resolved", "dismissed"]
+
+
+class IngestionRunDTO(DTO):
+    """The outcome of one ingestion run of one source (UC-2). ``error`` is set when the fetch failed,
+    in which case no listing changed. Counts: created (searchable), excluded (stored, out of search
+    scope), held (queued for duplicate review), merged (into a confirmed duplicate), updated,
+    unchanged, removed (the source no longer lists it), restored, skipped and failed."""
+
+    source_id: UUID
+    source_name: str
+    started_at: dt.datetime
+    fetched: int
+    created: int = 0
+    excluded: int = 0
+    held: int = 0
+    merged: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    removed: int = 0
+    restored: int = 0
+    skipped: int = 0
+    failed: int = 0
+    error: str | None = None
+
+    @classmethod
+    def from_run(cls, run: IngestionRun) -> IngestionRunDTO:
+        return cls(source_id=run.source_id, source_name=run.source_name, started_at=run.started_at,
+                   fetched=run.fetched, error=run.error, **dict(run.counts))

@@ -19,8 +19,10 @@ from roomly.controller import ROUTERS
 from roomly.controller.errors import install_error_handlers
 from roomly.db import Database
 from roomly.service import Services
+from roomly.service.ingestion_service import Collector
 from roomly.service.mailer import Mailer, build_mailer
 from roomly.service.routing import RoutingSimulator
+from roomly.service.sources import AdapterRegistry
 
 logger = logging.getLogger("roomly")
 
@@ -38,9 +40,14 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         database.open()   # Postgres, or the SQLite fallback if Postgres is unreachable
         database.migrate(settings.migrations_dir)
+        collector = Collector(app.state.services.ingestion) if settings.collector else None
+        if collector is not None:
+            collector.start()
         try:
             yield
         finally:
+            if collector is not None:
+                collector.stop()
             database.close()
 
     app = FastAPI(
@@ -52,7 +59,8 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.state.settings = settings
     app.state.database = database
     mailer = mailer or build_mailer(settings.mail, settings.app_url, settings.mail_url, settings.mail_secret)
-    app.state.services = Services.build(database, mailer, RoutingSimulator(settings.routing))
+    app.state.services = Services.build(database, mailer, RoutingSimulator(settings.routing),
+                                        AdapterRegistry(settings.rentcast_api_key))
     install_error_handlers(app)
     for router in ROUTERS:
         app.include_router(router)

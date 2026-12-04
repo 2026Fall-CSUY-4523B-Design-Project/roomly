@@ -58,7 +58,9 @@ export default function AuthForm({ signUp = false }) {
     {loading ? <p role="status">Checking session…</p> : user ? <p>You are signed in as {user.email}. <Link href="/"><a>Browse listings</a></Link></p> : <>
       <form onSubmit={submit} className="auth-form">
         {signUp && <label>Display name (optional)<input name="display_name" autoComplete="nickname" maxLength={60} disabled={pending} /></label>}
-        <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} disabled={pending} /></label>
+        {signUp
+          ? <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} disabled={pending} /></label>
+          : <label>Email or username<input name="email" type="text" inputMode="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={254} disabled={pending} /></label>}
         <label>Password<input name="password" type="password" autoComplete={signUp ? "new-password" : "current-password"} required minLength={signUp ? 8 : 1} maxLength={128} disabled={pending} /></label>
         {signUp && <p className="muted">Use 8–128 characters. We will email you a link to confirm the address.</p>}
         {error && <p className="error" role="alert">{error}</p>}

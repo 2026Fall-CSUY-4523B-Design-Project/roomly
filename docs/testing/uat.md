@@ -16,42 +16,49 @@ Run it on a build of the release candidate, record the results, and sign off bef
 
 ## 1. Scope
 
-The six use cases of SSDS-001 v3.0 (UC-1 to UC-6) are in scope, plus the browser pages that expose them:
+The six use cases of SSDS-001 v3.1 (UC-1 to UC-6) are in scope, plus the browser pages that expose them:
 
 | Area | What the tester exercises |
 | --- | --- |
 | Access | Sign-up with email confirmation, sign-in, password reset, session restore, sign-out, account deletion, deleted-user attribution |
 | Groups | Create, invite, accept/decline, six-member limit, ownership transfer, removal, leave/dissolve |
 | Listings | Manual submission, card values, Unknown values, conflicts, price history, duplicate hold, reports |
-| Administration | Source configuration, duplicate merge/split/keep-separate, report resolution, admin-only access |
-| Search | Hard constraints, amenities, viewport, sorting, paging, saved searches, commute destinations |
+| Administration | Source configuration, SampleFeed ingestion, duplicate merge/split/keep-separate, report resolution, admin-only access |
+| Search | Hard constraints, amenities, viewport, sorting, paging, saved searches, commute destinations, commute estimates and limits, explained ranking, ranking preferences, group fit matrix |
 | Comparison | Preview, best-value rules, save, share, change tracking |
 | Room | Messages, threads, reactions, polls, voting, closing polls, message notifications |
 | Notifications | Inbox, unread count, read/read-all, delivery settings |
-| Pages | Header navigation, search dashboard, account pages, listing detail, compare, groups, notifications |
+| Pages | Header navigation, search dashboard, account pages, listing detail, compare, saved comparisons, groups, notifications, ranking preferences, commute destinations, administrator page |
 
-Out of scope for UAT: feed ingestion, explained ranking, commute routing, WebSocket push, notification
-email delivery, URL import and data export. (Verification and password-reset email *is* in scope; see
-"Email links" below.) They are not reachable by a user in this release; see
-`docs/backend/traceability.md`.
+Out of scope for UAT: RentCast ingestion (it needs a paid-quota API key; its adapter is covered by
+`test_ingestion` with faked responses), URL import, address lookup (geocoding), the map view,
+WebSocket push, alerts for new matches, price changes and removed listings, notification email and
+digest delivery, and data export. (Verification and password-reset email *is* in scope; see
+"Email links" below.) They are not built in this release; see `docs/backend/traceability.md`.
 
 ### Frontend coverage in 3.x
 
-The backend implements all 56 endpoints, but the browser currently ships the search dashboard, listing detail, guest comparison
-as well as group management, group rooms and the account pages. A case whose journey needs a page that does not exist yet is executed through
+The backend implements all 63 endpoints. The browser has a page for every area above except
+listing submission and account deletion, which have no page yet. A case whose journey needs a page
+that does not exist yet is executed through
 `/docs` (Swagger UI) against the same API and recorded as **API pass**; the UI part is recorded as
 **Blocked** and stays open until the page lands. A major release that claims the page must make its
 UI case pass.
 
 | Route | State in 3.x | UAT cases |
 | --- | --- | --- |
-| `/` | available | UAT-UI-01, UAT-SEA-01 to 06 |
+| `/` | available, including saved searches, ranking weights and the group fit matrix | UAT-UI-01, UAT-SEA-01 to 06, UAT-SEA-10 to 13 |
 | `/sign-up`, `/sign-in` | available | UAT-AUTH-01 to 06 |
 | `/verify-email`, `/forgot-password`, `/reset-password` | available | UAT-AUTH-11 to 16 |
 | `/listings/[id]` | available | UAT-LST-05, UAT-UI-02, UAT-UI-09 |
 | `/compare` | guest preview, personal save and group sharing available | UAT-CMP-01 to 03, UAT-UI-03 |
+| `/comparisons`, `/comparisons/[id]` | available | UAT-CMP-03 to 05, UAT-UI-03 |
 | `/groups`, `/groups/[id]` | available | UAT-GRP-01 to 14, UAT-ROOM-01 to 08, UAT-UI-04 |
-| `/notifications` | available, including preferences | UAT-NOT-01 to 06, UAT-UI-05 |
+| `/notifications`, `/notifications/preferences` | available | UAT-NOT-01 to 06, UAT-UI-05 |
+| `/ranking-preferences` | available | UAT-SEA-11 |
+| `/commute-destinations` | available; takes coordinates, since address lookup is not built | UAT-SEA-08, UAT-SEA-13 |
+| `/admin` | available to administrators: sources, ingestion runs, duplicate review, reports | UAT-ADM-01 to 10 |
+| Listing submission, account deletion | no page; API only | UAT-LST-01 to 08, UAT-AUTH-07 to 10 |
 
 ## 2. Environment and data
 
@@ -72,7 +79,8 @@ cases depend on data created by earlier ones.
 
 ### Accounts
 
-All demo passwords are `roomly1234`. Seeded accounts are already email-verified; accounts a tester
+All demo passwords are `roomly1234`, except the administrator, who signs in with username `admin`
+and password `admin` (the sign-in field takes an email or that username). Seeded accounts are already email-verified; accounts a tester
 registers are not until they open the emailed link.
 
 ### Email links
@@ -88,7 +96,7 @@ environment, send to an address under `@roomly.bid` and read it at `https://mail
 | `alex@roomly.test` | Member of "Bushwick crew" |
 | `sam@roomly.test` | Member of "Bushwick crew" |
 | `priya@roomly.test` | Owner of "Astoria search"; has invited Maya |
-| `admin@roomly.test` | Administrator; cannot be a group member |
+| `admin` (password `admin`) | Administrator; cannot be a group member; has no email address, so it cannot reset its password |
 | `jordan@example.com` | Invited to "Bushwick crew"; no account |
 
 ### Seeded data
@@ -160,7 +168,7 @@ immediately; do not continue past a P1 in the same area.
 | UAT-AUTH-14 | Guest | Open `/forgot-password` for a real account and for an unknown address. | Both show the same "If an account exists…" message (202). Only the real account receives a reset link. |
 | UAT-AUTH-15 | Signed in on two tabs | Use the reset link from UAT-AUTH-14 to choose a new password (7 characters first, then 8+). Reload both tabs, sign in with the old and the new password. | 7 characters is rejected and the link still works. After a valid reset both old sessions answer 401, the old password answers 401, the new one works, and the link cannot be used twice. A reset link older than 30 minutes answers 422. |
 | UAT-AUTH-16 | Guest | Reset the password of an account that never confirmed its email. | The reset succeeds and the account can sign in afterwards (reading the mailbox proved the address). |
-| UAT-AUTH-11 | Any | `GET /health` and `GET /openapi.json`. | 200, database reported, and the OpenAPI document lists all 56 endpoints plus `/health`. |
+| UAT-AUTH-17 | Any | `GET /health` and `GET /openapi.json`. | 200, database reported, and the OpenAPI document lists all 63 endpoints plus `/health`. |
 
 ### B. Groups
 
@@ -170,7 +178,7 @@ immediately; do not continue past a P1 in the same area.
 | UAT-GRP-02 | Non-member | As the new owner, get the group id. As Priya, `GET /groups/{id}` and `GET /groups/{id}/invitations`. | 403 on both. The group does not appear in Priya's `GET /groups`. |
 | UAT-GRP-03 | Owner | `POST /groups/{id}/invitations` with Priya's email. As Priya, `GET /invitations`. | 201 with state `pending`; the invitee sees group name, inviter and expiry (7 days). |
 | UAT-GRP-04 | Owner | Send the same invitation again. | 409; still exactly one pending invitation. |
-| UAT-GRP-05 | Owner | Invite an existing member (Maya invites Alex to "Bushwick crew"), then invite `admin@roomly.test`. | 409 for the member; 403 for the administrator ("Administrators cannot join groups."). |
+| UAT-GRP-05 | Owner | Invite an existing member (Maya invites Alex to "Bushwick crew"), then invite an administrator: give a disposable account the role (`UPDATE app_user SET role = 'admin' WHERE email = ...`) and invite its email. | 409 for the member; 403 for the administrator ("Administrators cannot join groups."). |
 | UAT-GRP-06 | Invitee | `POST /invitations/{id}/accept`; call it a second time. | 201 both times; one membership row; `my_role` is `member`; the member list grows by exactly one. |
 | UAT-GRP-07 | Invitee | Decline a different invitation, then try to accept it. | 204; then 409. The invitation list shows `declined`. |
 | UAT-GRP-08 | Wrong person / expired | Create an invitation for `uat-wrong+<date>@example.com`; accept or decline it as Priya. Create another invitation for a disposable account, set its `expires_at` in the past (`UPDATE group_invitation ...`), then accept it. | 404 for the wrong person, so the invitation's existence is not confirmed. 409 "This invitation has expired." for the expired one; the invitee does not join. |
@@ -205,6 +213,9 @@ immediately; do not continue past a P1 in the same area.
 | UAT-ADM-05 | Admin | Split the merged pair. | 200, status `separate`. The previously merged listing is `searchable` (or `excluded` if out of scope), has no merge pointer, and the survivor no longer lists the pair's conflicts. |
 | UAT-ADM-06 | Admin | Submit another duplicate of a searchable address, then `keep-separate` it. | 200, status `separate`; the held listing becomes `searchable` and appears in search. |
 | UAT-ADM-07 | Admin | `GET /admin/reports?status=open`; resolve the seeded report; resolve it again. Submit a second report as a user and dismiss it; filter `resolved` and `dismissed`. | The open report is listed; 200 with status `resolved`; 409 on the second attempt; the second report is `dismissed`; the filters return each report once. |
+| UAT-ADM-08 | Admin | On `/admin`, click **Run now** on SampleFeed (or `POST /admin/ingest?source_id=…`). Run it again. | The run reports 9 fetched: 4 new, 1 out of scope, and the 4 seeded records unchanged (they are recognized by their id at the source, not added again). Search gains the 4 new listings; the short-stay Murray Hill listing is stored but not searchable. **Last run** shows the time and **Last error** stays empty. The second run reports nothing changed. |
+| UAT-ADM-09 | Admin | Patch SampleFeed's config to `{"adapter": "samplefeed", "mode": "outage"}` and run it; then set `mode` back to `normal`. | The run reports the error "SampleFeed simulator outage mode"; **Last error** shows it; **Last run** keeps the time of the last good run; no listing changes. After `normal`, a run clears the error. |
+| UAT-ADM-10 | Admin / non-admin | As Maya, `POST /admin/ingest`. As the administrator, run a disabled feed and the Manual entry source. | 403 for Maya. 409 for the disabled feed and for the manual source; nothing runs. |
 
 ### E. Search and saved inputs
 
@@ -219,6 +230,10 @@ immediately; do not continue past a P1 in the same area.
 | UAT-SEA-07 | Signed in | Create a saved search "UAT Brooklyn" with `boroughs: ["brooklyn"]`; list it; run it; delete it; run it again. As Priya, run Maya's search id. | 201; listed; the run returns the Brooklyn listings; 204 on delete; 404 on the second run; 404 for another account's search. |
 | UAT-SEA-08 | Signed in | As the account registered and confirmed in UAT-AUTH-02 (no destinations yet), add three commute destinations; add a fourth; delete one; delete it again. | Three 201s; the fourth answers 409; 204 on delete; 404 on the second delete. |
 | UAT-SEA-09 | Signed in | Save a search with a bad rent range, then with 500-character name. | 422 at the offending field; nothing is stored. |
+| UAT-SEA-10 | Guest | Search with no `sort` (the default is `rank`). Repeat with `weight=rent:10`, then `weight=rent:11`, then `weight=floor:1`. | Each result carries a `ranking` breakdown whose total orders the results. `rent:10` changes the totals and can change the order. A weight above 10 and an unknown attribute each answer 422. |
+| UAT-SEA-11 | Signed in | `PUT /me/ranking-preferences` with `{"preferences": {"rent": "3000", "size": 5}}`; read it back; search signed in. Then send `{"preferences": {"rent": "abc"}}` and `{"preferences": {"bedrooms": "2"}}`. | 200 and the preferences echo back; the signed-in search ranks with them (the size factor carries weight 5 in each breakdown). The bad rent target and a target on an attribute that only takes a weight each answer 422; the saved preferences are unchanged. |
+| UAT-SEA-12 | Member / non-member / guest | As Maya, search with `group_id` of "Bushwick crew". As Priya, do the same. As a guest, do the same. | Maya: each result carries `fit` with one ranking per current member (three), each by that member's own preferences. Priya: 403. Guest: 401 "Sign in to see how listings fit your group." |
+| UAT-SEA-13 | Guest / signed in | As a guest, search with `max_commute_minutes=30`. As Maya (seeded destinations NYU Tandon, with coordinates, and Climbing gym, without), search, then add `max_commute_minutes=30`. Restart the API with `ROOMLY_ROUTING=slow` and search as Maya; then with `ROOMLY_ROUTING=outage`, search with `max_commute_minutes=30`. | Guest: no commutes, the limit is not applied, and a note explains why. Maya: each result lists one commute per destination with its label and travel mode; NYU Tandon has status `estimate` where the listing has coordinates, and Climbing gym is always `unknown`. With the limit, no result passes and a note says Climbing gym has no location (an Unknown commute fails the limit). `slow` answers within about 3 seconds with status `approx` for NYU Tandon. `outage` gives status `unavailable`, does not apply the limit, still returns results, and a note says routing is unavailable. |
 
 On the dashboard, apply bedroom, floor-area, move-in and amenity filters. With more than 20 matches, advance a page and change the sort to return to page one. Save the applied search with alerts disabled, reset, reopen it and confirm the restored controls and matching listings. Delete it and check the saved list after reload.
 
@@ -288,11 +303,11 @@ navigation, including horizontal table scrolling. Verify reload persistence and 
 
 | SSDS use case | Cases |
 | --- | --- |
-| UC-1 Login | UAT-AUTH-01 to 11, UAT-UI-01, UAT-UI-07 |
+| UC-1 Login | UAT-AUTH-01 to 17, UAT-UI-01, UAT-UI-07 |
 | UC-1 Group Management | UAT-GRP-01 to 14, UAT-UI-04 |
 | UC-2 Listing Submission and cards | UAT-LST-01 to 08, UAT-UI-02 |
-| UC-2 Listing Administration | UAT-ADM-01 to 07 |
-| UC-3 Search and Ranking | UAT-SEA-01 to 09, UAT-UI-08 |
+| UC-2 Listing Administration | UAT-ADM-01 to 10 |
+| UC-3 Search and Ranking | UAT-SEA-01 to 13, UAT-UI-08 |
 | UC-4 Comparison | UAT-CMP-01 to 07, UAT-UI-03 |
 | UC-5 Group Discussion | UAT-ROOM-01 to 08 |
 | UC-6 Notifications | UAT-NOT-01 to 06, UAT-UI-05 |
