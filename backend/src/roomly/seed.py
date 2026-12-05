@@ -198,8 +198,12 @@ def seed(tx: Tx) -> dict[str, int]:
 
     notifications = NotificationMapper(tx)
     for recipient, kind, event, title, group_id, listing_id, read in (
-        (maya, "new_match", knickerbocker, "New match for “2BR in Brooklyn under $3.5k”", None, knickerbocker, True),
-        (maya, "price_change", knickerbocker, "214 Knickerbocker Ave: $3,350 → $3,200", None, knickerbocker, False),
+        (maya, "new_match", knickerbocker,
+         "New match for “2BR in Brooklyn under $3.5k”\n214 Knickerbocker Ave 3F · 2 bd · $3,350/mo",
+         None, knickerbocker, True),
+        (maya, "price_change", knickerbocker,
+         "Price drop: 214 Knickerbocker Ave 3F\n$3,350 → $3,200/mo · matches your saved search “2BR in Brooklyn under $3.5k”",
+         None, knickerbocker, False),
         (maya, "message", first.id, "New message from Alex Rivera in Bushwick crew", crew.id, None, False),
         (sam, "message", first.id, "New message from Alex Rivera in Bushwick crew", crew.id, None, False),
         (alex, "message", third.id, "New message from Maya Chen in Bushwick crew", crew.id, None, False),

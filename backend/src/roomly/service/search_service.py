@@ -16,7 +16,9 @@ so search still returns stored listings (UC-3 alt. 2). The commute ranking facto
 longest commute; with a group selected, each member's fit uses that member's own destinations.
 """
 
+import datetime as dt
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -35,7 +37,7 @@ from roomly.dto.search import (
     SearchResultDTO,
     SortOrder,
 )
-from roomly.entity import CommuteDestination, Listing, User
+from roomly.entity import CommuteDestination, Listing, SavedSearch, User
 from roomly.mapper.account_mapper import UserMapper
 from roomly.mapper.group_mapper import MembershipMapper
 from roomly.mapper.listing_mapper import ListingFilter, ListingMapper
@@ -73,6 +75,18 @@ def _longest(results: list[CommuteResult]) -> float | None:
     return float(max(r.minutes for r in results if r.minutes is not None))
 
 
+def listing_filter(criteria: SearchCriteria) -> ListingFilter:
+    """The hard constraints of a search, as the SQL filter (R-3.1)."""
+    return ListingFilter(
+        min_rent_cents=criteria.min_rent_cents, max_rent_cents=criteria.max_rent_cents,
+        boroughs=criteria.boroughs or None, min_bedrooms=criteria.min_bedrooms,
+        max_bedrooms=criteria.max_bedrooms, min_area_sqft=criteria.min_area_sqft,
+        move_in_from=criteria.move_in_from, move_in_to=criteria.move_in_to,
+        amenities=criteria.amenities or None, no_broker_fee=criteria.no_broker_fee,
+        south=criteria.south, west=criteria.west, north=criteria.north, east=criteria.east,
+    )
+
+
 class SearchService:
     def __init__(self, db: Database, commutes: CommuteEstimator) -> None:
         self.db = db
@@ -86,14 +100,7 @@ class SearchService:
         """``weights`` are this search's weights (the request or a saved search); they override the
         signed-in user's stated preferences, which override the defaults. ``group_id`` (members
         only) returns the per-member fit matrix instead of one ranking."""
-        filters = ListingFilter(
-            min_rent_cents=criteria.min_rent_cents, max_rent_cents=criteria.max_rent_cents,
-            boroughs=criteria.boroughs or None, min_bedrooms=criteria.min_bedrooms,
-            max_bedrooms=criteria.max_bedrooms, min_area_sqft=criteria.min_area_sqft,
-            move_in_from=criteria.move_in_from, move_in_to=criteria.move_in_to,
-            amenities=criteria.amenities or None, no_broker_fee=criteria.no_broker_fee,
-            south=criteria.south, west=criteria.west, north=criteria.north, east=criteria.east,
-        )
+        filters = listing_filter(criteria)
         notes: list[str] = []
         limit_commute = criteria.max_commute_minutes
         with self.db.transaction() as tx:
@@ -200,6 +207,22 @@ class SearchService:
             criteria = SearchCriteria.model_validate(saved.criteria)
         weights = {k: float(v) for k, v in saved.weights.items() if isinstance(v, int | float) and not isinstance(v, bool)}
         return self.search(criteria, sort, limit, offset, user=user, weights=weights)
+
+    def new_matches(self, saved: SavedSearch, since: dt.datetime) -> list[Listing] | None:
+        """Searchable listings first stored after ``since`` that meet a saved search, commute limit
+        included (R-6.1 new-match alerts). None when the routing service is down and the search has
+        a commute limit: the caller tries again later rather than alerting on a guess."""
+        criteria = SearchCriteria.model_validate(saved.criteria)
+        with self.db.transaction() as tx:
+            listings = ListingMapper(tx).search(replace(listing_filter(criteria), created_after=since), "newest")
+            destinations = CommuteMapper(tx).list_for_user(saved.user_id)
+        limit = criteria.max_commute_minutes
+        if limit is None or not listings or not destinations:
+            return listings
+        estimates, outage = self.commutes.estimate_all(listings, destinations)
+        if outage:
+            return None
+        return [x for x in listings if _within(estimates[x.id], limit)]
 
     def delete_saved(self, user: User, search_id: UUID) -> None:
         with self.db.transaction() as tx:

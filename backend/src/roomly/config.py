@@ -26,6 +26,7 @@ class Settings:
     app_url: str = "http://localhost:3000"   # where the log mailer says the links point
     routing: str = "normal"              # RoutingSimulator mode (IF-11): normal, slow or outage
     collector: bool = False              # run due feed sources on a timer thread (SSDS §12)
+    delivery: bool = False               # run the DeliveryWorker on a timer thread (alerts, R-6)
     rentcast_api_key: str | None = field(default=None, repr=False)
 
     @classmethod
@@ -45,6 +46,7 @@ class Settings:
             sqlite_fallback=_fallback(environ.get("ROOMLY_SQLITE_FALLBACK"), prod),
             routing=environ.get("ROOMLY_ROUTING", "normal"),
             collector=_switch(environ.get("ROOMLY_COLLECTOR"), default=prod, name="ROOMLY_COLLECTOR"),
+            delivery=_switch(environ.get("ROOMLY_DELIVERY"), default=prod, name="ROOMLY_DELIVERY"),
             rentcast_api_key=environ.get("ROOMLY_RENTCAST_API_KEY") or None,
             **_mail(environ, prod),
         )

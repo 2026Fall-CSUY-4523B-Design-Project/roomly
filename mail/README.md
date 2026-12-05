@@ -18,7 +18,7 @@ Deployment, DNS and secrets are in [../docs/deploy.md](../docs/deploy.md).
 ```
 src/index.ts      fetch + email handlers, request validation, error codes
 src/sign.ts       HMAC-SHA256 over `<timestamp>.<body>`, five-minute window
-src/templates.ts  verify_email / reset_password, text and HTML
+src/templates.ts  verify_email / reset_password / alerts, text and HTML
 src/inbound.ts    which inbound mail is also forwarded to a private mailbox
 src/inbox/        D1 store, MIME ingest, login session, pages and routes of the web inbox
 migrations/       D1 schema, applied by `wrangler d1 migrations apply`
@@ -36,9 +36,17 @@ X-Roomly-Signature: v1=<hex hmac-sha256 of "1763680000." + body>
 {"template": "verify_email", "to": "maya@example.com", "data": {"token": "…", "display_name": "Maya"}}
 ```
 
+The DeliveryWorker's summary of delivered alerts carries no token: 1 to 20 items, each a title
+(a headline line, then an optional detail line) and a path inside the app.
+
+```
+{"template": "alerts", "to": "maya@example.com",
+ "data": {"display_name": "Maya", "items": [{"title": "Price drop: 88 Bedford Ave 2R\n$3,650 → $3,500/mo", "path": "/listings/…"}]}}
+```
+
 `202 {"transport":"email","template":"verify_email","to":"…","id":"<message id>"}` on success.
 `401` for a bad or stale signature, `403` when `MAIL_ALLOWED_RECIPIENTS` excludes the recipient,
-`422` for an unknown template, a malformed address or an invalid token, `502` when Email Service
+`422` for an unknown template, a malformed address, an invalid token or invalid alert items, `502` when Email Service
 rejects the message. Errors are `{"error":{"code":"…","message":"…"}}`.
 
 `GET /healthz` answers without touching the mail binding.

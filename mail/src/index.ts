@@ -1,7 +1,7 @@
 /**
  * Roomly mail Worker.
  *
- *   POST /v1/send   signed transactional mail from the API (verification, password reset)
+ *   POST /v1/send   signed transactional mail from the API (verification, password reset, alerts)
  *   GET  /healthz   readiness, without touching the mail binding
  *   email()         inbound mail for roomly.bid, forwarded to the support inbox
  *
@@ -15,7 +15,7 @@ import { handleInbox } from "./inbox/routes";
 import { toStoredMessage } from "./inbox/ingest";
 import { D1Store } from "./inbox/store";
 import { verifySignature } from "./sign";
-import { isTemplateName, render, TemplateProblemError } from "./templates";
+import { isTemplateName, render, TEMPLATE_NAMES, TemplateProblemError } from "./templates";
 
 const MAX_BODY_BYTES = 32 * 1024;
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -50,7 +50,7 @@ export async function handleRequest(
     return json(200, {
       status: "ok",
       transport: env.MAIL_TRANSPORT === "console" ? "console" : "email",
-      templates: ["verify_email", "reset_password"],
+      templates: [...TEMPLATE_NAMES],
     });
   }
 

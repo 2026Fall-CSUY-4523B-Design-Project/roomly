@@ -1,9 +1,12 @@
 /**
  * Transactional email copy. Text and HTML are both rendered so clients that block HTML still get
  * a working link; there are no images and no external CSS, which keeps the spam score down.
+ *
+ * `alerts` is the DeliveryWorker's summary of delivered notifications: each item is a title (a
+ * headline line, then an optional detail line) and a path inside the app. It carries no token.
  */
 
-export const TEMPLATE_NAMES = ["verify_email", "reset_password"] as const;
+export const TEMPLATE_NAMES = ["verify_email", "reset_password", "alerts"] as const;
 export type TemplateName = (typeof TEMPLATE_NAMES)[number];
 
 export interface Rendered {
@@ -16,7 +19,18 @@ export interface Rendered {
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 const MAX_NAME_LENGTH = 60;
 
-export type TemplateProblem = "unknown_template" | "bad_token";
+export type TemplateProblem = "unknown_template" | "bad_token" | "bad_items";
+
+const MAX_ITEMS = 20;
+const MAX_TITLE_LENGTH = 200;
+/** An app path the Worker puts after APP_URL: no scheme, host, query or markup can get in. */
+const PATH_PATTERN = /^\/[A-Za-z0-9/_-]{0,200}$/;
+
+interface AlertItem {
+  headline: string;
+  detail: string;
+  path: string;
+}
 
 export function isTemplateName(value: string): value is TemplateName {
   return (TEMPLATE_NAMES as readonly string[]).includes(value);
@@ -65,11 +79,73 @@ function layout(options: {
 </html>`;
 }
 
+function alertItems(data: Record<string, unknown>): AlertItem[] {
+  const items = data.items;
+  if (!Array.isArray(items) || items.length === 0 || items.length > MAX_ITEMS) {
+    throw new TemplateProblemError("bad_items");
+  }
+  return items.map((item: unknown) => {
+    const { title, path } = (item ?? {}) as Record<string, unknown>;
+    if (typeof title !== "string" || title.length === 0 || title.length > MAX_TITLE_LENGTH) {
+      throw new TemplateProblemError("bad_items");
+    }
+    if (typeof path !== "string" || !PATH_PATTERN.test(path)) throw new TemplateProblemError("bad_items");
+    const [headline, ...rest] = title.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").split("\n");
+    return { headline: (headline ?? "").trim(), detail: rest.join(" ").trim(), path };
+  });
+}
+
+function renderAlerts(data: Record<string, unknown>, base: string, greeting: string): Rendered {
+  const items = alertItems(data);
+  const inbox = `${base}/notifications`;
+  const preferences = `${base}/notifications/preferences`;
+  const [first] = items;
+  const subject = items.length === 1 && first ? first.headline : `${items.length} updates on Roomly`;
+  const note = "You get these because of your saved searches, comparisons and groups.";
+  const textLines = items.map(
+    (item) => `- ${item.headline}${item.detail ? `\n  ${item.detail}` : ""}\n  ${base}${item.path}`,
+  );
+  const htmlItems = items
+    .map(
+      (item) => `<li style="margin:0 0 16px">
+          <a href="${escapeHtml(base + item.path)}" style="color:#111827;font-size:15px;font-weight:600;text-decoration:none">${escapeHtml(item.headline)}</a>${
+            item.detail ? `<br><span style="font-size:14px;color:#4b5563">${escapeHtml(item.detail)}</span>` : ""
+          }
+        </li>`,
+    )
+    .join("\n");
+  return {
+    subject: subject.slice(0, 150),
+    text: `${greeting}\n\n${textLines.join("\n\n")}\n\nYour inbox: ${inbox}\n\n${note} Choose which alerts you get: ${preferences}\n\nRoomly · roomly.bid\n`,
+    html: `<!doctype html>
+<html lang="en">
+  <body style="margin:0;padding:24px;background:#f6f7f9;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#111827">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:32px">
+      <p style="margin:0 0 24px;font-size:15px;font-weight:600;letter-spacing:.02em">Roomly</p>
+      <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#374151">${escapeHtml(greeting)}</p>
+      <ul style="margin:0 0 24px;padding:0 0 0 18px;line-height:1.5">
+        ${htmlItems}
+      </ul>
+      <p style="margin:0 0 24px">
+        <a href="${escapeHtml(inbox)}" style="display:inline-block;padding:12px 20px;background:#1f2937;color:#ffffff;border-radius:8px;text-decoration:none;font-size:15px">Open your inbox</a>
+      </p>
+      <p style="margin:0;font-size:13px;line-height:1.6;color:#6b7280">${escapeHtml(note)} <a href="${escapeHtml(preferences)}" style="color:#1d4ed8">Choose which alerts you get</a>.</p>
+    </div>
+    <p style="max-width:520px;margin:16px auto 0;font-size:12px;color:#9ca3af;text-align:center">Roomly · roomly.bid</p>
+  </body>
+</html>`,
+  };
+}
+
 export function render(
   name: TemplateName,
   data: Record<string, unknown>,
   appUrl: string,
 ): Rendered {
+  if (name === "alerts") {
+    const base = appUrl.replace(/\/+$/, "");
+    return renderAlerts(data, base, displayName(data) ? `Hi ${displayName(data)},` : "Hello,");
+  }
   const token = data.token;
   if (typeof token !== "string" || !TOKEN_PATTERN.test(token)) {
     throw new TemplateProblemError("bad_token");
