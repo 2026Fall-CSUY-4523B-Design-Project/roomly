@@ -17,6 +17,7 @@ from roomly.main import create_app
 from roomly.mapper.account_mapper import SessionMapper, UserMapper
 from roomly.mapper.listing_mapper import ListingMapper
 from roomly.service.account_service import password_hash, token_hash
+from roomly.service.delivery_worker import DIGEST_HOUR_UTC
 
 pytestmark = pytest.mark.integration
 PASSWORD = "correct horse battery"
@@ -349,7 +350,9 @@ def test_comparison_preview_save_share_and_change_tracking(client, db):
 
 
 def test_message_alerts_wait_for_quiet_hours_and_digest(db, client):
-    """UC-6 alt. 2: quiet hours or a digest defer a message alert; it arrives once the window opens."""
+    """UC-6 alt. 2: quiet hours or a digest defer a message alert; the DeliveryWorker delivers it
+    once the window opens."""
+    delivery = client.app.state.services.delivery
     owner_headers, _ = account(client, "owner@example.com")
     member_headers, _ = account(client, "member@example.com")
     crew = group_with(client, owner_headers, member_headers, "member@example.com")
@@ -365,15 +368,22 @@ def test_message_alerts_wait_for_quiet_hours_and_digest(db, client):
     over = {"quiet_start": (now - dt.timedelta(hours=3)).strftime("%H:%M"),
             "quiet_end": (now - dt.timedelta(hours=1)).strftime("%H:%M")}
     assert client.put("/me/notification-settings", json=over, headers=member_headers).status_code == 200
+    delivery.clock = lambda: now
+    delivery.run_once()
     inbox = client.get("/notifications", headers=member_headers).json()
     assert (inbox["total"], inbox["unread"]) == (1, 1)
 
-    # A digest also holds the alert at creation; the next inbox visit delivers the batch.
+    # A digest also holds the alert at creation; the worker delivers the batch at the digest hour.
     assert client.put("/me/notification-settings", json={"digest": True}, headers=member_headers).status_code == 200
     client.post(f"/groups/{crew['id']}/messages", json={"body": "Digest me"}, headers=owner_headers)
     with db.transaction() as tx:
         statuses = sorted(row[0] for row in tx.rows("SELECT status FROM notification"))
     assert statuses == ["deferred", "delivered"]
+    delivery.clock = lambda: now.replace(hour=DIGEST_HOUR_UTC + 1)
+    delivery.run_once()
+    assert client.get("/notifications", headers=member_headers).json()["total"] == 1
+    delivery.clock = lambda: now.replace(hour=DIGEST_HOUR_UTC)
+    delivery.run_once()
     assert client.get("/notifications", headers=member_headers).json()["total"] == 2
 
 

@@ -5,6 +5,21 @@ import { Feedback, When, useGroupData } from "@/components/GroupWorkspace";
 import { useAuth } from "@/lib/auth";
 
 const PAGE_SIZE = 20;
+// A listing alert's title is two lines: what happened, then why you are told (R-6.1).
+const KINDS = {
+  new_match: { label: "New match", tone: "ok" },
+  price_change: { label: "Price change", tone: "" },
+  removed: { label: "Removed", tone: "warn" },
+};
+function Title({ item }) {
+  const [headline, ...detail] = item.title.split("\n");
+  const kind = KINDS[item.kind];
+  return <span className="inbox-title">
+    {kind && <span className={"tag inbox-kind " + kind.tone}>{kind.label}</span>}
+    <span className="inbox-headline">{headline}</span>
+    {detail.length > 0 && <span className="inbox-detail">{detail.join(" ")}</span>}
+  </span>;
+}
 function Inbox() {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -38,7 +53,7 @@ function Inbox() {
     {page && <>
       {page.items.length ? <ul className="group-list">{page.items.map(item => <li className={"inbox-item" + (item.read ? "" : " unread")} key={item.id}>
         <div className="inbox-line">
-          <span className="inbox-title">{item.title}</span>
+          <Title item={item} />
           <When value={item.created_at} />
         </div>
         <div className="inbox-actions">
@@ -47,7 +62,7 @@ function Inbox() {
           {item.listing_id && <Link href={"/listings/" + item.listing_id}><a onClick={opened(item)}>View listing</a></Link>}
           {!item.read && <button type="button" className="link-button" disabled={state.pending} onClick={() => markRead(item.id)}>Mark as read</button>}
         </div>
-      </li>)}</ul> : <p className="muted account-empty-line">{unreadOnly ? "You’re all caught up." : "No notifications yet. Price changes, new matches and group messages will show up here."}</p>}
+      </li>)}</ul> : <p className="muted account-empty-line">{unreadOnly ? "You’re all caught up." : "No notifications yet. New matches for your saved searches, price changes and removals of listings you follow, and group messages will show up here."}</p>}
       {(offset > 0 || offset + page.limit < page.total) && <nav className="inbox-pages" aria-label="Inbox pages">
         <button type="button" className="button secondary" disabled={state.pending || offset === 0} onClick={() => setOffset(offset - PAGE_SIZE)}>Previous</button>
         <span className="muted">{offset + 1}–{Math.min(offset + page.limit, page.total)} of {page.total}</span>

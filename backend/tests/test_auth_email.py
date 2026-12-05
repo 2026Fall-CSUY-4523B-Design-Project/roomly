@@ -23,6 +23,8 @@ from roomly.service.account_service import (
     token_hash,
 )
 from roomly.service.mailer import (
+    ALERTS,
+    AlertItem,
     HttpMailer,
     LogMailer,
     MailError,
@@ -370,6 +372,16 @@ def test_http_mailer_signs_the_way_the_worker_verifies(worker):
     assert abs(int(timestamp) - dt.datetime.now(dt.UTC).timestamp()) < 5
     expected = hmac.new(b"shared-secret", timestamp.encode() + b"." + request["body"], hashlib.sha256).hexdigest()
     assert request["headers"]["X-Roomly-Signature"] == f"v1={expected}"
+
+
+def test_http_mailer_sends_an_alert_summary_without_a_token(worker):
+    url, state = worker
+    items = (AlertItem("Price drop: 1 Main St\n$3,000 → $2,900/mo", "/listings/abc"),)
+    HttpMailer(url, "s").send(Message(ALERTS, EMAIL, display_name="Pat", items=items))
+    assert json.loads(state.seen[0]["body"]) == {
+        "template": "alerts", "to": EMAIL,
+        "data": {"items": [{"title": "Price drop: 1 Main St\n$3,000 → $2,900/mo", "path": "/listings/abc"}],
+                 "display_name": "Pat"}}
 
 
 def test_http_mailer_names_itself_instead_of_the_default_python_agent(worker):

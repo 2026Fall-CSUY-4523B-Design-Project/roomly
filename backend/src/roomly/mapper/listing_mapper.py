@@ -1,7 +1,7 @@
 """SQL for listings, their sources and provenance, duplicate review and data reports."""
 
 import datetime as dt
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from typing import Any, Literal
 from uuid import UUID
 
@@ -52,6 +52,9 @@ class ListingFilter:
     west: float | None = None
     north: float | None = None
     east: float | None = None
+    # alerts (R-6.1): one listing, or listings first stored after a moment
+    listing_id: UUID | None = None
+    created_after: dt.datetime | None = None
 
 
 _CLAUSES: list[tuple[str, str]] = [
@@ -66,6 +69,8 @@ _CLAUSES: list[tuple[str, str]] = [
     ("north", "latitude <= %(north)s"),
     ("west", "longitude >= %(west)s"),
     ("east", "longitude <= %(east)s"),
+    ("listing_id", "id = %(listing_id)s"),
+    ("created_after", "created_at > %(created_after)s"),
 ]
 
 
@@ -143,6 +148,11 @@ class ListingMapper(Mapper):
         The page is cut after ranking, which compares each result with the others."""
         where, params = self._where(f)
         return self._all(Listing, f"SELECT {_LISTING} FROM listing WHERE {where} ORDER BY {_ORDER[sort]}", params)
+
+    def matches(self, f: ListingFilter, listing_id: UUID) -> bool:
+        """Whether one listing is searchable and meets these hard constraints."""
+        where, params = self._where(replace(f, listing_id=listing_id))
+        return bool(self._scalar(f"SELECT count(*) FROM listing WHERE {where}", params))
 
     def _where(self, f: ListingFilter) -> tuple[str, dict[str, Any]]:
         clauses = ["status = 'searchable'"]
@@ -286,12 +296,13 @@ class SourceRecordMapper(Mapper):
 
 
 class PriceHistoryMapper(Mapper):
-    def insert(self, listing_id: UUID, source_record_id: UUID | None, rent_cents: int, observed_at: dt.datetime) -> None:
-        self._exec(
+    def insert(self, listing_id: UUID, source_record_id: UUID | None, rent_cents: int, observed_at: dt.datetime) -> int:
+        """Returns the new point's id, which names the price-change event of its alerts."""
+        return int(self._scalar(
             """INSERT INTO listing_price_history (listing_id, source_record_id, rent_cents, observed_at)
-               VALUES (%(listing_id)s, %(record)s, %(rent)s, %(at)s)""",
+               VALUES (%(listing_id)s, %(record)s, %(rent)s, %(at)s) RETURNING id""",
             {"listing_id": listing_id, "record": source_record_id, "rent": rent_cents, "at": observed_at},
-        )
+        ))
 
     def list_for_listing(self, listing_id: UUID) -> list[PricePoint]:
         sql = f"SELECT {columns(PricePoint)} FROM listing_price_history WHERE listing_id = %(id)s ORDER BY observed_at"

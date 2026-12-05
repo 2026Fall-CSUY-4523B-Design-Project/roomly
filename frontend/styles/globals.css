@@ -537,7 +537,9 @@ body { padding-bottom: var(--comparison-bar-height, 0px); }
 .inbox-item.unread::before { content: ""; position: absolute; left: 2px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .inbox-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .inbox-title { color: var(--muted); }
-.inbox-item.unread .inbox-title { color: var(--text); font-weight: 600; }
+.inbox-item.unread .inbox-headline { color: var(--text); font-weight: 600; }
+.inbox-kind { margin-right: 8px; vertical-align: 1px; }
+.inbox-detail { display: block; margin-top: 2px; font-size: .875rem; color: var(--muted); font-weight: 400; }
 .inbox-line time { flex-shrink: 0; color: var(--muted); font-size: .8rem; }
 .inbox-actions { display: flex; gap: 14px; margin-top: 4px; font-size: .875rem; }
 .inbox-actions a { color: var(--accent); text-decoration: none; }

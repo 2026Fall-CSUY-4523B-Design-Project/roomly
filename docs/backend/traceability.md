@@ -11,13 +11,22 @@ Every SSDS use case has the same four pieces, one per layer:
 | UC-3 Search and Ranking | `search_controller` | `SearchService`, `RankingService` | `search_mapper`, `listing_mapper` | `dto/search` |
 | UC-4 Comparison | `comparison_controller` | `ComparisonService` | `comparison_mapper` | `dto/comparison` |
 | UC-5 Group Discussion | `room_controller` | `RoomService` | `room_mapper` | `dto/room` |
-| UC-6 Notifications | `notification_controller` | `NotificationService` | `notification_mapper` | `dto/notification` |
+| UC-6 Notifications | `notification_controller` | `NotificationService`, `DeliveryWorker` | `notification_mapper` | `dto/notification` |
 
 `service/access.py` holds the current-membership check every group, comparison and room action
 re-runs inside its transaction. `service/notification_events.py` creates message alerts in the
 posting transaction, so the message and its notifications commit together. `service/routing.py`
 holds the RoutingClient, its RoutingSimulator (`ROOMLY_ROUTING`: `normal`, `slow` or `outage`) and
 the CommuteEstimator that search, ranking and comparison use for commute times (R-3.5).
+
+Listing alerts (UC-6, R-6.1 to R-6.4): `service/listing_alerts.py` records `price_change` and
+`removed` alerts inside the ingestion transaction that changes the listing, for everyone who saved
+a comparison holding it and every saved search with alerts on that it meets (hard constraints
+only). `service/delivery_worker.py` holds the DeliveryWorker (`ROOMLY_DELIVERY`, on by default in
+prod), which every minute turns listings first stored since a saved search's `last_matched_at`
+into `new_match` alerts (commute limit included), rechecks every pending or deferred alert and
+delivers, defers (quiet hours; a digest until 13:00 UTC) or suppresses it, and emails one summary
+per recipient through the mail Worker's `alerts` template, retrying a failed email for a day.
 
 Feed ingestion (UC-2, R-2.1 to R-2.4): `service/sources.py` holds the SourceAdapter interface and
 its adapters, `SampleFeedAdapter` (the synthetic Release 1 simulator, with an `outage` mode) and
@@ -39,6 +48,7 @@ in CI.
 | --- | --- |
 | `test_services` | every use case through HTTP: groups, listings, admin review, search, comparison, rooms, notifications, account deletion |
 | `test_ranking` | explained ranking (R-3.3), stated preferences (R-3.4), commute in the ranking, the per-member fit matrix |
+| `test_alerts` | new-match, price-change and removal alerts and who receives them, the DeliveryWorker's recheck, quiet hours, digest, and email retry |
 | `test_ingestion` | the SampleFeed and RentCast adapters (RentCast faked, never called), runs through `POST /admin/ingest`: new, held, merged, updated, removed and restored listings, removal of what a complete fetch no longer lists, retries, a failed fetch, the collector's interval and backoff |
 | `test_auth` | the account lifecycle and sessions, on both engines |
 | `test_auth_email` | email confirmation, password reset, send throttling, mail failures, the mail client's signature, the 0002 backfill |
@@ -59,10 +69,6 @@ SSDS v3.1 §15 lists these as not built yet, together with feed ingestion, which
   until it exists.
 - The map view (R-3.2).
 - Live room push over WebSocket (R-5, IF-02), through the PushGateway.
-- Alerts for new saved-search matches, price changes and removed listings (R-6.1); only message
-  alerts are created today. Ingestion now records the events these alerts need (new listings,
-  price-history points, listings marked `removed`), but creates no notification yet.
-- The DeliveryWorker: email and digest delivery behind `notification.email_status = 'pending'`.
 - Personal data export.
 - A way to grant the administrator role. The seed creates the administrator `admin` (password `admin`);
   any other account needs `UPDATE app_user SET role = 'admin'`.

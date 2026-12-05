@@ -37,6 +37,7 @@ from roomly.mapper.listing_mapper import (
     SourceMapper,
     SourceRecordMapper,
 )
+from roomly.service import listing_alerts
 from roomly.service.errors import Conflict, Forbidden, NotFound
 from roomly.service.listing_service import (
     MERGE_FIELDS,
@@ -214,6 +215,7 @@ class IngestionService:
                     if SourceRecordMapper(tx).in_fetch(source.id, listing.id, run.started_at):
                         continue   # another item of this fetch, merged into the same listing, is still listed
                     if listing.status in _REFRESHABLE and listing.status != "removed":
+                        listing_alerts.removed(tx, listing, run.started_at)
                         listings.update(listing.id, {"status": "removed"})
                         run.counts["removed"] += 1
             except Exception:
@@ -246,8 +248,7 @@ class IngestionService:
             update["amenities"] = list(amenities)
 
         rent = update.get("advertised_rent_cents")
-        if rent is not None:
-            PriceHistoryMapper(tx).insert(listing.id, record_id, rent, at)
+        point_id = PriceHistoryMapper(tx).insert(listing.id, record_id, rent, at) if rent is not None else None
 
         outcome = "updated" if update else "unchanged"
         if listing.status in _REFRESHABLE:
@@ -259,8 +260,13 @@ class IngestionService:
             if status != listing.status:
                 update["status"] = status
                 outcome = "removed" if status == "removed" else "restored" if listing.status == "removed" else "updated"
+        if update.get("status") == "removed":
+            listing_alerts.removed(tx, listing, at)   # before the update: it still meets its searches
         if update:
-            listings.update(listing.id, update)
+            refreshed = listings.update(listing.id, update)
+            old_rent = listing.advertised_rent_cents
+            if point_id is not None and old_rent is not None and refreshed.status != "removed":
+                listing_alerts.price_changed(tx, refreshed, old_rent, rent, point_id)
         return outcome
 
 
