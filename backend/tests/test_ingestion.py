@@ -7,6 +7,7 @@ import io
 import json
 import urllib.error
 import urllib.parse
+from collections import Counter
 
 import pytest
 from test_services import account, client, listing  # noqa: F401  (client is a fixture)
@@ -15,6 +16,7 @@ from roomly.entity import ListingSource
 from roomly.mapper.account_mapper import UserMapper
 from roomly.mapper.listing_mapper import SourceMapper
 from roomly.service.ingestion_service import IngestionService
+from roomly.service.sample_catalog import ALWAYS_LISTED
 from roomly.service.sources import (
     SAMPLE_CATALOG,
     AdapterRegistry,
@@ -23,10 +25,14 @@ from roomly.service.sources import (
     RentCastAdapter,
     SampleFeedAdapter,
     borough_of,
+    market_item,
+    market_period,
     unit_of,
 )
 
 T0 = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.UTC)
+# Every catalog item but the held Harlem duplicate and the short stay (R-2.1).
+SEARCHABLE = len(SAMPLE_CATALOG) - 2
 
 
 def source(config: dict, name: str = "Feed") -> ListingSource:
@@ -103,6 +109,42 @@ def test_sample_feed_is_synthetic_and_has_an_outage_mode():
     assert steinway.values["area_sqft"] is None and steinway.values["bathrooms"] is None   # Unknown, not 0
     with pytest.raises(FetchError, match="outage"):
         SampleFeedAdapter().fetch(source({"adapter": "samplefeed", "mode": "outage"}))
+
+
+@pytest.mark.unit
+def test_the_catalog_ids_and_places_are_unique_and_every_place_is_in_a_borough():
+    ids = [item["id"] for item in SAMPLE_CATALOG]
+    assert len(ids) == len(set(ids)) >= 40
+    places = [(item["address"], item.get("unit")) for item in SAMPLE_CATALOG if item["id"] != "sf-20421"]
+    assert len(places) == len(set(places))   # only the deliberate Harlem pair shares a unit
+    assert {item["borough"] for item in SAMPLE_CATALOG} == {"manhattan", "brooklyn", "queens", "bronx", "staten_island"}
+
+
+@pytest.mark.unit
+def test_the_simulated_market_is_stable_within_a_period_and_moves_between_periods():
+    market = SampleFeedAdapter(clock=lambda: T0)
+    config = {"adapter": "samplefeed", "market": True}
+    first = {r.external_id: r.values["advertised_rent_cents"] for r in market.fetch(source(config)).records}
+    again = {r.external_id: r.values["advertised_rent_cents"] for r in market.fetch(source(config)).records}
+    assert first == again and ALWAYS_LISTED <= first.keys()
+
+    base = {item["id"]: item["rent"] for item in SAMPLE_CATALOG}
+    period = market_period(T0)
+    seen_off, seen_rents = set(), {i: set() for i in base}
+    for p in range(period, period + 60):
+        for item in SAMPLE_CATALOG:
+            listed = market_item(item, p)
+            if listed is None:
+                seen_off.add(item["id"])
+                continue
+            assert listed["rent"] % 25 == 0 and 0.9 * base[item["id"]] <= listed["rent"] <= 1.05 * base[item["id"]]
+            seen_rents[item["id"]].add(listed["rent"])
+    assert seen_off and not seen_off & ALWAYS_LISTED        # some leave the market; the seed's fixtures never do
+    assert sum(len(r) > 1 for r in seen_rents.values()) > len(base) // 2   # most rents change over two months
+
+    # A shorter period moves the market sooner: one hour later is already another period.
+    assert market_period(T0 + dt.timedelta(hours=1), 0.5) == market_period(T0, 0.5) + 2
+    assert market_period(T0 + dt.timedelta(hours=1)) == market_period(T0)
 
 
 @pytest.mark.unit
@@ -198,7 +240,12 @@ def feed(client, headers, name, config, enabled=True):  # noqa: F811
 
 
 def at(client, when):  # noqa: F811
-    client.app.state.services.ingestion.clock = lambda: when
+    """Set the time of the next run, for the ingestion service and the simulator's market alike."""
+    ingestion = client.app.state.services.ingestion
+    ingestion.clock = lambda: when
+    simulator = ingestion.adapters.adapters.get("samplefeed") if isinstance(ingestion.adapters, AdapterRegistry) else None
+    if isinstance(simulator, SampleFeedAdapter):
+        simulator.clock = lambda: when
 
 
 def ingest(client, headers, source_id=None):  # noqa: F811
@@ -219,9 +266,9 @@ def test_sample_feed_run_creates_holds_and_excludes_then_recognizes_every_record
     at(client, T0)
 
     [run] = ingest(client, headers, sample["id"])
-    assert run["error"] is None and run["fetched"] == 9
-    assert (run["created"], run["held"], run["excluded"]) == (7, 1, 1)
-    assert client.get("/search").json()["total"] == 7
+    assert run["error"] is None and run["fetched"] == len(SAMPLE_CATALOG)
+    assert (run["created"], run["held"], run["excluded"]) == (len(SAMPLE_CATALOG) - 2, 1, 1)
+    assert client.get("/search").json()["total"] == SEARCHABLE
     queued = client.get("/admin/duplicates", headers=headers).json()
     assert queued["total"] == 1 and queued["items"][0]["a"]["original_url"].endswith("sf-20420")
     [source] = [s for s in client.get("/admin/sources", headers=headers).json() if s["id"] == sample["id"]]
@@ -229,12 +276,12 @@ def test_sample_feed_run_creates_holds_and_excludes_then_recognizes_every_record
 
     # The same fetch again (same collection time) is a retry: nothing new is stored (R-2.4).
     [retry] = ingest(client, headers, sample["id"])
-    assert retry["unchanged"] == 9 and retry["created"] == 0
+    assert retry["unchanged"] == len(SAMPLE_CATALOG) and retry["created"] == 0
 
     # A later run recognizes every item by its id at the source; nothing changed, nothing is added.
     at(client, T0 + dt.timedelta(hours=1))
     [later] = ingest(client, headers)
-    assert later["unchanged"] == 9 and client.get("/search").json()["total"] == 7
+    assert later["unchanged"] == len(SAMPLE_CATALOG) and client.get("/search").json()["total"] == SEARCHABLE
     assert client.get("/admin/duplicates", headers=headers).json()["total"] == 1
 
     card = next(i for i in client.get("/search", params={"limit": 100}).json()["items"] if i["address_line"] == "88 Bedford Ave")
@@ -250,7 +297,7 @@ def test_a_feed_record_merges_into_a_confirmed_manual_listing(client, db):  # no
     feed(client, headers, "SampleFeed", {"adapter": "samplefeed"})
     at(client, T0)
     [run] = ingest(client, headers)
-    assert run["merged"] == 1 and run["created"] == 6
+    assert run["merged"] == 1 and run["created"] == len(SAMPLE_CATALOG) - 3
     card = client.get(f"/listings/{manual['id']}").json()
     assert {s["source_name"] for s in card["sources"]} == {"Manual entry", "SampleFeed"}
     assert card["conflicts"]["advertised_rent_cents"]   # 3,600 typed in, 3,650 in the feed
@@ -272,7 +319,7 @@ def test_a_failed_fetch_records_the_error_and_changes_nothing(client, db):  # no
     [source] = client.get("/admin/sources", headers=headers).json()
     assert source["last_error"] == "SampleFeed simulator outage mode"
     assert dt.datetime.fromisoformat(source["last_run_at"]) == T0   # still the last good collection
-    assert client.get("/search").json()["total"] == 7
+    assert client.get("/search").json()["total"] == SEARCHABLE
 
 
 @pytest.mark.integration
@@ -411,6 +458,21 @@ def test_a_complete_fetch_removes_what_the_source_no_longer_lists_and_a_capped_o
     at(client, T0 + dt.timedelta(days=3))
     [run] = ingest(client, headers)
     assert run["complete"] is False and run["removed"] == 0 and search_ids(client) == both
+
+
+@pytest.mark.integration
+def test_the_simulated_market_changes_rents_and_takes_listings_off_and_back(client, db):  # noqa: F811
+    headers = admin(client, db)
+    feed(client, headers, "SampleFeed", {"adapter": "samplefeed", "market": True})
+    at(client, T0)
+    ingest(client, headers)
+    totals = Counter()
+    for day in range(1, 31):
+        at(client, T0 + dt.timedelta(days=day))
+        [run] = ingest(client, headers)
+        assert run["error"] is None and run["failed"] == 0
+        totals.update({k: run[k] for k in ("updated", "removed", "restored", "created")})
+    assert totals["updated"] > 0 and totals["removed"] > 0 and totals["restored"] > 0
 
 
 @pytest.mark.integration

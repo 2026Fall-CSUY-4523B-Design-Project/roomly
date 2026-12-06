@@ -6,8 +6,9 @@ not give stay None (Unknown), never zero or "no" (R-2.2). A failed fetch raises 
 A fetch says whether it is ``complete``: whether it holds everything the source currently lists,
 so that an item missing from it is gone from the source rather than on a page not read.
 
-- ``SampleFeedAdapter``: the Release 1 simulator of a feed (§16.1). Synthetic, offline, with an
-  ``outage`` mode for the failure path.
+- ``SampleFeedAdapter``: the simulator of a feed (§16.1). Synthetic and offline, over the places
+  in ``sample_catalog``; it can simulate a market that changes over time, and has an ``outage``
+  mode for the failure path.
 - ``RentCastAdapter``: RentCast's long-term rental listings API (https://developers.rentcast.io).
   The API key comes from ROOMLY_RENTCAST_API_KEY, never from the source's config, which is stored
   in the database and shown to administrators.
@@ -16,6 +17,7 @@ A source picks its adapter with ``config["adapter"]`` ("samplefeed" or "rentcast
 """
 
 import datetime as dt
+import hashlib
 import json
 import logging
 import re
@@ -28,6 +30,7 @@ from typing import Any, Protocol
 
 from roomly.entity import ListingSource
 from roomly.service.listing_service import MIN_LEASE_DAYS, normalize_address
+from roomly.service.sample_catalog import ALWAYS_LISTED, SAMPLE_CATALOG
 
 logger = logging.getLogger("roomly.sources")
 
@@ -131,46 +134,73 @@ def postal_code(value: Any) -> str | None:
 
 SAMPLE_FEED_URL = "https://samplefeed.example/listings/"
 
-# The synthetic catalog. The first four ids are the records the demo seed already holds, so a
-# run on a seeded database recognizes them instead of adding copies.
-SAMPLE_CATALOG: list[dict[str, Any]] = [
-    {"id": "sf-20418", "address": "214 Knickerbocker Ave", "unit": "3F", "borough": "brooklyn", "zip": "11237",
-     "lat": 40.7046, "lon": -73.9213, "rent": 3200, "beds": 2, "baths": 1.0, "sqft": 850, "lease_days": 365,
-     "move_in": "2026-12-01", "amenities": ["dishwasher", "laundry_in_building"], "title": "Sunny 2BR near the Jefferson L"},
-    {"id": "sf-20419", "address": "31-12 Steinway St", "borough": "queens", "zip": "11103",
-     "lat": 40.7605, "lon": -73.9150, "rent": 2100, "beds": 0, "lease_days": 180, "title": "Astoria studio",
-     "availability": "unknown"},
-    {"id": "sf-20420", "address": "560 W 144th St", "unit": "5B", "borough": "manhattan", "zip": "10031",
-     "rent": 4150, "beds": 3, "baths": 1.5, "sqft": 1100, "lease_days": 365, "move_in": "2027-01-15",
-     "amenities": ["elevator"]},
-    {"id": "sf-20421", "address": "560 W 144th St", "unit": "5B", "borough": "manhattan", "zip": "10031",
-     "rent": 4050, "beds": 3, "baths": 2.0, "sqft": 1150, "lease_days": 365, "move_in": "2027-01-01",
-     "amenities": ["elevator"], "title": "3BR in Harlem"},
-    {"id": "sf-20422", "address": "88 Bedford Ave", "unit": "2R", "borough": "brooklyn", "zip": "11211",
-     "lat": 40.7203, "lon": -73.9551, "rent": 3650, "beds": 1, "baths": 1.0, "sqft": 640, "lease_days": 365,
-     "move_in": "2027-01-01", "amenities": ["dishwasher"], "title": "Williamsburg 1BR with balcony"},
-    {"id": "sf-20423", "address": "41-20 Main St", "unit": "6C", "borough": "queens", "zip": "11355",
-     "lat": 40.7579, "lon": -73.8297, "rent": 2450, "beds": 2, "baths": 1.0, "sqft": 900, "lease_days": 365,
-     "amenities": ["elevator", "laundry_in_building"], "title": "Flushing 2BR, elevator building"},
-    {"id": "sf-20424", "address": "2400 Grand Concourse", "unit": "4A", "borough": "bronx", "zip": "10458",
-     "lat": 40.8610, "lon": -73.8955, "rent": 2300, "beds": 2, "baths": 1.0, "lease_days": 365,
-     "title": "Fordham 2BR near the D"},
-    {"id": "sf-20425", "address": "15 Bay St", "borough": "staten_island", "zip": "10301",
-     "lat": 40.6433, "lon": -74.0743, "rent": 1950, "beds": 1, "baths": 1.0, "sqft": 700, "lease_days": 365,
-     "title": "St. George 1BR by the ferry"},
-    {"id": "sf-20426", "address": "330 E 39th St", "unit": "12K", "borough": "manhattan", "zip": "10016",
-     "lat": 40.7476, "lon": -73.9740, "rent": 4800, "beds": 1, "baths": 1.0, "sqft": 720, "lease_days": 14,
-     "title": "Murray Hill furnished 1BR (short stay)"},
-]
+# The places the simulator lists, and the moments of its simulated market. Market time is counted
+# in periods (a day by default) from SIM_EPOCH; within a period a fetch returns the same thing.
+SIM_EPOCH = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+SIM_PERIOD_HOURS = 24
+# Where a listing's rent sits relative to its catalog rent: mostly at or below it, as asking rents
+# drift down the longer an apartment stays on the market.
+SIM_RENT_STEPS = (-0.08, -0.05, -0.03, -0.02, 0.0, 0.0, 0.0, 0.02, 0.04)
+SIM_OFF_MARKET_PERCENT = 10   # share of listings off the market in any period
+SIM_OFF_MARKET_PERIODS = 5    # a listing is on or off the market for this many periods at a time
+
+
+def _draw(*parts: Any) -> int:
+    """A stable pseudo-random number: the same parts give the same number in every process."""
+    digest = hashlib.sha256(":".join(str(p) for p in parts).encode()).digest()
+    return int.from_bytes(digest[:8], "big")
+
+
+def market_period(now: dt.datetime, period_hours: Any = None) -> int:
+    try:
+        hours = float(period_hours) if period_hours is not None else SIM_PERIOD_HOURS
+    except (TypeError, ValueError):
+        hours = SIM_PERIOD_HOURS
+    return int((now - SIM_EPOCH) // dt.timedelta(hours=max(hours, 1 / 60)))
+
+
+def market_item(item: dict[str, Any], period: int) -> dict[str, Any] | None:
+    """``item`` as the simulated market lists it in ``period``, or None while it is off the market.
+
+    Each listing keeps a rent for 3 to 8 periods, then moves to another step around its catalog
+    rent (rounded to $25), and spends about one stretch in ten off the market. Every listing has
+    its own phase, so changes are spread over time rather than all landing at once.
+    """
+    external_id = item["id"]
+    phase = _draw(external_id, "phase")
+    if external_id not in ALWAYS_LISTED:
+        stretch = (period + phase) // SIM_OFF_MARKET_PERIODS
+        if _draw(external_id, "listed", stretch) % 100 < SIM_OFF_MARKET_PERCENT:
+            return None
+    hold = 3 + _draw(external_id, "hold") % 6
+    step = SIM_RENT_STEPS[_draw(external_id, "rent", (period + phase) // hold) % len(SIM_RENT_STEPS)]
+    return {**item, "rent": int(round(item["rent"] * (1 + step) / 25) * 25)}
 
 
 class SampleFeedAdapter:
-    """Release 1 feed simulator. ``config["mode"]``: "normal" (default) or "outage"."""
+    """The feed simulator, offline and free: it stands in for a paid listings API.
+
+    ``config`` keys:
+
+    - ``mode``: "normal" (default) or "outage", which fails every fetch (the failure path).
+    - ``market``: true to simulate a live market: rents change and listings leave and return over
+      time (``market_item``), so runs produce price-change and removal alerts. Off by default:
+      the plain catalog, the same on every run.
+    - ``period_hours``: how long one market period lasts (default 24). Lower it to see the market
+      move sooner, e.g. 0.1 for a new period every 6 minutes.
+    """
+
+    def __init__(self, clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC)) -> None:
+        self.clock = clock
 
     def fetch(self, source: ListingSource) -> Fetch:
         if source.config.get("mode") == "outage":
             raise FetchError("SampleFeed simulator outage mode")
-        return Fetch([self._record(item) for item in SAMPLE_CATALOG])
+        items: list[dict[str, Any]] = SAMPLE_CATALOG
+        if source.config.get("market"):
+            period = market_period(self.clock(), source.config.get("period_hours"))
+            items = [listed for item in SAMPLE_CATALOG if (listed := market_item(item, period)) is not None]
+        return Fetch([self._record(item) for item in items])
 
     @staticmethod
     def _record(item: dict[str, Any]) -> FetchedRecord:
@@ -323,9 +353,10 @@ def adapter_name(source: ListingSource) -> str | None:
 
 
 class AdapterRegistry:
-    def __init__(self, rentcast_api_key: str | None = None, opener: Opener = _urlopen) -> None:
+    def __init__(self, rentcast_api_key: str | None = None, opener: Opener = _urlopen,
+                 clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC)) -> None:
         self.adapters: dict[str, SourceAdapter] = {
-            "samplefeed": SampleFeedAdapter(),
+            "samplefeed": SampleFeedAdapter(clock),
             "rentcast": RentCastAdapter(rentcast_api_key, opener),
         }
 

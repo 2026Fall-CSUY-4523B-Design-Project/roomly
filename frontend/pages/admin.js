@@ -14,7 +14,7 @@ const when = value => value ? new Date(value).toLocaleString("en-US", { dateStyl
 // Feed adapters the backend knows (service/sources.py). RentCast's free plan has 50 requests a
 // month and one run is one request per page, so a new RentCast source runs weekly by default.
 const ADAPTERS = {
-  samplefeed: { label: "SampleFeed simulator", synthetic: true, config: { adapter: "samplefeed", interval_minutes: 60 } },
+  samplefeed: { label: "SampleFeed simulator", synthetic: true, config: { adapter: "samplefeed", market: true, period_hours: 24, interval_minutes: 60 } },
   rentcast: { label: "RentCast", synthetic: false, config: { adapter: "rentcast", interval_minutes: 10080, max_pages: 1 } },
 };
 const RUN_COUNTS = [["created", "new"], ["updated", "updated"], ["held", "held for review"], ["merged", "merged"],

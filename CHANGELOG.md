@@ -4,6 +4,14 @@ All notable changes to this project are documented here, following [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+- SampleFeed simulates a listings API instead of RentCast for development and demos: its catalog
+  (`backend/src/roomly/service/sample_catalog.py`) grows from 9 to 45 synthetic listings across
+  all five boroughs, and with `config.market` on, rents change and listings leave and return over
+  time (one market period a day, `period_hours` to change it), so runs produce price-change and
+  removal alerts. The seed turns the market on and runs SampleFeed once, so a fresh database
+  starts with every listing. New SampleFeed sources from the admin page use the market too.
+
 ## [2.2.1] - 2026-11-21
 
 ### Fixed

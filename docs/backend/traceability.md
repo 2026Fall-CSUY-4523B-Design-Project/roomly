@@ -29,7 +29,9 @@ delivers, defers (quiet hours; a digest until 13:00 UTC) or suppresses it, and e
 per recipient through the mail Worker's `alerts` template, retrying a failed email for a day.
 
 Feed ingestion (UC-2, R-2.1 to R-2.4): `service/sources.py` holds the SourceAdapter interface and
-its adapters, `SampleFeedAdapter` (the synthetic Release 1 simulator, with an `outage` mode) and
+its adapters, `SampleFeedAdapter` (the free, offline simulator over the NYC places in
+`service/sample_catalog.py`, with a `market` mode in which rents change and listings leave and
+return over time, and an `outage` mode) and
 `RentCastAdapter` (RentCast's long-term rental listings API, key in `ROOMLY_RENTCAST_API_KEY`).
 `service/ingestion_service.py` holds IngestionService, which stores each fetched record through
 `place_new_record` (the same path as a manual entry) or refreshes the listing it already belongs

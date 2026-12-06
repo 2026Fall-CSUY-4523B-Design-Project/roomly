@@ -51,7 +51,7 @@ written to the backend log (`ROOMLY_MAIL=log`).
 ## Listing Administration (UC-2), administrators only
 | | |
 | --- | --- |
-| `GET /admin/sources` · `POST /admin/sources` · `PATCH /admin/sources/{id}` | listing sources. A feed's `config.adapter` picks its adapter: `samplefeed` (the Release 1 simulator) or `rentcast` |
+| `GET /admin/sources` · `POST /admin/sources` · `PATCH /admin/sources/{id}` | listing sources. A feed's `config.adapter` picks its adapter: `samplefeed` (the simulator; `market: true` makes it change over time, `period_hours` sets how fast) or `rentcast` |
 | `POST /admin/ingest` | run ingestion now: `?source_id=` for one enabled feed, or every enabled feed. Answers one result per source: counts of `created`, `excluded`, `held`, `merged`, `updated`, `unchanged`, `removed`, `restored`, `skipped`, `failed`, or `error` when the source could not be read (its listings and `last_run_at` stay as they were). A listing is `removed` when the source reports it inactive or a complete fetch no longer returns it; `complete` is false when the fetch stopped at its page cap (RentCast `max_pages`), and then nothing is removed. `409` for a disabled or non-feed source or one already running |
 | `GET /admin/duplicates` | the duplicate review queue |
 | `POST /admin/duplicates/{id}/merge` · `/keep-separate` · `/split` | decide a candidate pair, or undo a merge |

@@ -7,6 +7,11 @@ shortcut and is refused in prod.
 The demo accounts all use the password ``roomly1234``. Maya owns the group, Alex and Sam are
 members, Priya has invited Maya to a second group, and the listings cover a full card, a
 studio with Unknown values, a three-bedroom, and a held duplicate.
+
+After those fixtures, the seed runs the SampleFeed simulator once, which adds the rest of its
+NYC places (``roomly.service.sample_catalog``). The SampleFeed source simulates a live market, so
+later runs (the collector, or Run now in the admin page) change rents and take listings off the
+market and back, which is what produces price-change and removal alerts without a paid API.
 """
 
 import argparse
@@ -34,6 +39,8 @@ from roomly.mapper.room_mapper import MessageMapper, PollMapper, ReactionMapper
 from roomly.mapper.search_mapper import CommuteMapper, SavedSearchMapper
 from roomly.service.account_service import password_hash
 from roomly.service.comparison_service import snapshot
+from roomly.service.ingestion_service import IngestionService
+from roomly.service.sources import AdapterRegistry
 
 PASSWORD = "roomly1234"
 DOMAIN = "@roomly.test"
@@ -91,7 +98,7 @@ def seed(tx: Tx) -> dict[str, int]:
     sources = SourceMapper(tx)
     feed = sources.find_by_name("SampleFeed") or sources.insert(
         "SampleFeed", "feed", enabled=True, is_synthetic=True,
-        config={"adapter": "samplefeed", "url": "https://samplefeed.example/feed.json", "interval_minutes": 60})
+        config={"adapter": "samplefeed", "market": True, "period_hours": 24, "interval_minutes": 60})
     sources.find_by_name("Manual entry") or sources.insert(
         "Manual entry", "manual", enabled=True, is_synthetic=False, config={})
 
@@ -260,10 +267,16 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         with database.transaction() as tx:
             counts = seed(tx)
+        with database.transaction() as tx:
+            feed = SourceMapper(tx).find_by_name("SampleFeed")
+        assert feed is not None
+        run = IngestionService(database, AdapterRegistry()).ingest(feed)
     finally:
         database.close()
 
     print("seeded " + ", ".join(f"{count} {name}" for name, count in counts.items()))
+    print(f"SampleFeed run: {run.fetched} fetched, " + ", ".join(f"{n} {k}" for k, n in sorted(run.counts.items()))
+          + (f"; error: {run.error}" if run.error else ""))
     print()
     print(f"sign in with any of these (password: {PASSWORD}):")
     for email, role in (("maya", "owner of Bushwick crew"), ("alex", "member"),
