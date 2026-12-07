@@ -4,7 +4,18 @@ All notable changes to this project are documented here, following [Keep a Chang
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-07
+
 ### Added
+- Listing detail pages and data reports, guest comparisons, and saved comparisons with group fit and
+  change tracking.
+- Group management and discussion rooms with messages, reactions, and polls. A notification inbox
+  and preferences let users manage alerts, quiet hours, and digest delivery.
+- Search filters, pagination, saved searches, ranking preferences, and commute destinations.
+- Listing feed collection and an administrator workspace for sources, duplicate candidates, and
+  data reports.
+- Saved-search alerts for new matches, price changes, and removed listings. The delivery worker
+  checks eligibility, quiet hours, and digest settings before delivering inbox and email alerts.
 - Administrator approval of user listings: a listing a user adds waits until an administrator
   approves it, and only then appears in search and new-match alerts. The administrator page has a
   **Listings** tab (the default) to review submissions, see why one cannot be approved yet, edit
