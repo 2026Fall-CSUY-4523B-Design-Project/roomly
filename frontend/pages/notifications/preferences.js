@@ -18,6 +18,8 @@ function shiftTime(value, toUtc) {
   return `${pad(day.getHours())}:${pad(day.getMinutes())}`;
 }
 
+// The DeliveryWorker releases digests at 13:00 UTC (DIGEST_HOUR_UTC); shown in the reader's local time.
+const digestTime = () => new Date(new Date().setUTCHours(13, 0, 0, 0)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const kinds = { new_match: "New saved-search matches", price_change: "Price changes", removed: "Listing removals", message: "Group messages" };
 
 function Preferences() {
@@ -51,10 +53,10 @@ function Preferences() {
       <fieldset disabled={state.pending}><legend>Delivery preferences</legend>
         <label><input type="checkbox" name="email" defaultChecked={settings.email} /> Email alerts</label>
         <label><input type="checkbox" name="digest" defaultChecked={settings.digest} /> Digest</label>
-        <p className="muted field-note">With digest on, group message alerts are held and arrive together the next time you open your inbox. Email delivery is coming soon.</p>
+        <p className="muted field-note">With email on, new alerts are also sent to your address as one summary email. With digest on, alerts are held and arrive together once a day, at {digestTime()}.</p>
       </fieldset>
       <fieldset disabled={state.pending}><legend>Quiet hours</legend>
-        <p className="muted field-note">Group message alerts are held during these hours, in your local time, and arrive together afterwards. Set both, or leave both empty.</p>
+        <p className="muted field-note">Alerts are held during these hours, in your local time, and arrive together afterwards. Set both, or leave both empty.</p>
         <div className="quiet-hours">
           <label>From <input type="time" name="start" defaultValue={shiftTime(settings.quiet_start, false) || ""} /></label>
           <label>Until <input type="time" name="end" defaultValue={shiftTime(settings.quiet_end, false) || ""} /></label>

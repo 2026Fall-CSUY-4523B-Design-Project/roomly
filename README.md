@@ -47,7 +47,7 @@ script/run.sh        # = script/run.sh --dev
 
 `script/run.sh --prod` builds and starts the backend and frontend against an external database; `DATABASE_URL` must be set.
 
-To fill the development database with demo accounts, groups, listings and activity, run `script/seed.sh` (all demo passwords are `roomly1234`; `--reset` empties the database first).
+To fill the development database with demo accounts, groups, listings and activity, run `script/seed.sh` (sign in as `user1`, `user2` or `user3` with password `user`, or as `admin` with password `admin`; `--reset` empties the database first).
 
 The backend applies pending migrations when it starts. API docs: <http://127.0.0.1:8000/docs> (Swagger UI), `/redoc`, `/openapi.json`. All 56 endpoints are implemented with their DTOs; the remaining work is listed in [docs/backend/traceability.md](docs/backend/traceability.md#remaining-work).
 

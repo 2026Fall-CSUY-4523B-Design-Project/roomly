@@ -1,5 +1,6 @@
 """SQL for commute_destination and saved_search. Listing search itself is ListingMapper.search."""
 
+import datetime as dt
 from typing import Any
 from uuid import UUID
 
@@ -68,3 +69,18 @@ class SavedSearchMapper(Mapper):
 
     def delete_all_for_user(self, user_id: UUID) -> int:
         return self._exec("DELETE FROM saved_search WHERE user_id = %(id)s", {"id": user_id})
+
+    def list_alerting(self) -> list[SavedSearch]:
+        """Every saved search with alerts on whose owner still has an account (R-6.1)."""
+        sql = f"""
+            SELECT {columns(SavedSearch, "s")} FROM saved_search s JOIN app_user u ON u.id = s.user_id
+             WHERE s.alerts_enabled AND u.deleted_at IS NULL ORDER BY s.created_at"""
+        return self._all(SavedSearch, sql)
+
+    def alerting_for_user(self, user_id: UUID) -> list[SavedSearch]:
+        sql = f"SELECT {_SAVED} FROM saved_search WHERE user_id = %(id)s AND alerts_enabled ORDER BY created_at"
+        return self._all(SavedSearch, sql, {"id": user_id})
+
+    def set_matched(self, search_id: UUID, at: dt.datetime) -> None:
+        """The new-match watermark: listings that entered search after it are new to this search."""
+        self._exec("UPDATE saved_search SET last_matched_at = %(at)s WHERE id = %(id)s", {"id": search_id, "at": at})

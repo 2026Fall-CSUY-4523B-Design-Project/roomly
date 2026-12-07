@@ -11,9 +11,12 @@ from fastapi import APIRouter
 
 from roomly.controller.base import CurrentUser, Limit, Offset, Svc
 from roomly.dto.admin import (
+    AdminListingDTO,
     CreateSourceRequest,
     DuplicateDTO,
+    EditListingRequest,
     IngestionRunDTO,
+    ListingState,
     ResolveReportRequest,
     SourceDTO,
     UpdateSourceRequest,
@@ -68,6 +71,32 @@ def keep_separate(candidate_id: UUID, user: CurrentUser, svc: Svc) -> DuplicateD
 @router.post("/duplicates/{candidate_id}/split", summary="Undo an incorrect merge")
 def split(candidate_id: UUID, user: CurrentUser, svc: Svc) -> DuplicateDTO:
     return svc.admin.split(user, candidate_id)
+
+
+@router.get("/listings", summary="Listings by state: pending approval, searchable, excluded, removed or all")
+def list_listings(user: CurrentUser, svc: Svc, status: ListingState = "pending", q: str | None = None,
+                  limit: Limit = 20, offset: Offset = 0) -> Page[AdminListingDTO]:
+    return svc.admin.list_listings(user, status, q.strip() if q else None, limit, offset)
+
+
+@router.put("/listings/{listing_id}", summary="Correct a listing's values (left out = Unknown)")
+def edit_listing(listing_id: UUID, req: EditListingRequest, user: CurrentUser, svc: Svc) -> AdminListingDTO:
+    return svc.admin.edit_listing(user, listing_id, req)
+
+
+@router.post("/listings/{listing_id}/approve", summary="Put a user's submission in search")
+def approve_listing(listing_id: UUID, user: CurrentUser, svc: Svc) -> AdminListingDTO:
+    return svc.admin.approve_listing(user, listing_id)
+
+
+@router.post("/listings/{listing_id}/remove", summary="Take a listing out of search, or reject a submission")
+def remove_listing(listing_id: UUID, user: CurrentUser, svc: Svc) -> AdminListingDTO:
+    return svc.admin.remove_listing(user, listing_id)
+
+
+@router.post("/listings/{listing_id}/restore", summary="Bring a removed listing back")
+def restore_listing(listing_id: UUID, user: CurrentUser, svc: Svc) -> AdminListingDTO:
+    return svc.admin.restore_listing(user, listing_id)
 
 
 @router.get("/reports", summary="Data reports from users")

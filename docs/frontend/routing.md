@@ -7,6 +7,7 @@ and imports `styles/globals.css` — that is the only place global CSS is loaded
 | --- | --- | --- |
 | `/` | `pages/index.js` | Dashboard: filters + matching listings (UC-3, R-3.1). Guests allowed. |
 | `/compare` | `pages/compare.js` | Guest preview of 2–4 selected listings; signed-in renters can **Share to group**. |
+| `/listings/new` | `pages/listings/new.js` | Signed-in manual entry (UC-2, `POST /listings`): a listing found elsewhere, with its link kept as the source. |
 | `/listings/[id]` | `pages/listings/[id].js` | Guest listing details, provenance, conflicts, price history and signed-in reports. |
 | `/groups` | `pages/groups/index.js` | Group directory, creation and incoming invitations. |
 | `/groups/[id]` | `pages/groups/[id].js` | Membership, sent invitations, shared comparisons, messages and polls. |
@@ -49,7 +50,7 @@ Deleting a saved search leaves the current filters available for browsing.
 `components/Header.js` renders the brand, the four nav links, and the account slot:
 
 - `loading` → "Checking session…"
-- signed in → display name or email + a Sign out button (`pending` disables it)
+- signed in → an **Add listing** button (`/listings/new`), display name or email, and a Sign out button (`pending` disables it)
 - signed out → a Sign in button
 
 Auth errors surface as an inline `role="alert"` span next to the nav rather than as a redirect.

@@ -26,6 +26,14 @@ function Facts({ items }) {
   ))}</dl>;
 }
 
+// Why a listing that is not searchable is not in search, for anyone who opens it.
+const STATUS_NOTES = {
+  under_review: "Waiting for an administrator to check it. It appears in search once it is approved.",
+  excluded: "Not in search: a listing needs a borough and a minimum lease of at least 30 days.",
+  removed: "No longer listed.",
+  merged: "This listing was merged into another one.",
+};
+
 // R-2.2: preserve Unknown values, source provenance and disagreements on the full listing card.
 export default function ListingDetail() {
   const router = useRouter();
@@ -81,7 +89,7 @@ export default function ListingDetail() {
             <p>{[listing.address_line, listing.unit && `Unit ${listing.unit}`, boroughLabel(listing.borough), listing.postal_code].filter(Boolean).join(", ")}</p>
             <p>{formatBedrooms(listing.bedrooms)} · {formatBathrooms(listing.bathrooms)} · {formatArea(listing.area_sqft)}</p>
             <p className="muted">Updated {formatTimestamp(listing.updated_at)}</p>
-            {listing.status !== "searchable" && <p className="listing-notice">Listing status: {formatAmenity(listing.status)}.</p>}
+            {listing.status !== "searchable" && <p className="listing-notice">{STATUS_NOTES[listing.status] || `Listing status: ${formatAmenity(listing.status)}.`}</p>}
             {listing.merged_into_id && <p>This listing was merged. <Link href={`/listings/${listing.merged_into_id}`}><a>View the combined listing</a></Link>.</p>}
           </section>
           <section className="card" aria-labelledby="cost-heading">

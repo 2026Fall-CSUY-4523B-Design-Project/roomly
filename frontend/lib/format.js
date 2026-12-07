@@ -48,7 +48,7 @@ export function formatRent(cents) {
 }
 
 export function formatBedrooms(n) {
-  if (n === null || n === undefined) return UNKNOWN;
+  if (n === null || n === undefined) return `${UNKNOWN} bd`;
   return n === 0 ? "Studio" : `${n} bd`;
 }
 

@@ -9,14 +9,13 @@ its own transaction, so one bad record does not lose the rest:
   values. A new rent adds a price-history point; values the source no longer gives are kept,
   not erased (absent is Unknown, not a change);
 - an item the source reports inactive marks its listing ``removed``, and so does an item a complete
-  fetch no longer returns (a fetch cut short by a page cap removes nothing); either way the listing
+  fetch no longer returns (a fetch the adapter cut short removes nothing); either way the listing
   returns to search if the source lists it again.
 
 A failed fetch records the error on the source and keeps ``last_run_at`` and every listing as
 they were (UC-2 alternative 2). The same fetch stored twice is recognized, never duplicated (R-2.4).
 
-The collector runs a source when its ``interval_minutes`` has passed (weekly for RentCast, hourly
-otherwise). After a failed run it backs off: it tries again 5 minutes later, then 10, 20 and so on,
+The collector runs a source when its ``interval_minutes`` has passed (hourly by default). After a failed run it backs off: it tries again 5 minutes later, then 10, 20 and so on,
 never more often than the source's interval, until a run succeeds.
 """
 
@@ -37,6 +36,7 @@ from roomly.mapper.listing_mapper import (
     SourceMapper,
     SourceRecordMapper,
 )
+from roomly.service import listing_alerts
 from roomly.service.errors import Conflict, Forbidden, NotFound
 from roomly.service.listing_service import (
     MERGE_FIELDS,
@@ -45,11 +45,9 @@ from roomly.service.listing_service import (
 )
 from roomly.service.sources import (
     DEFAULT_INTERVAL_MINUTES,
-    INTERVAL_MINUTES,
     AdapterRegistry,
     FetchedRecord,
     FetchError,
-    adapter_name,
 )
 
 logger = logging.getLogger("roomly.ingestion")
@@ -182,7 +180,7 @@ class IngestionService:
             placed = place_new_record(
                 tx, source=source, values=fetched.values, external_id=fetched.external_id,
                 original_url=fetched.original_url, collected_at=collected_at, raw_values=fetched.raw_values,
-                submitted_by=None, assumed=fetched.assumed)
+                submitted_by=None)
             return "unchanged" if placed is None else placed.outcome
 
         record = records.insert(
@@ -214,6 +212,7 @@ class IngestionService:
                     if SourceRecordMapper(tx).in_fetch(source.id, listing.id, run.started_at):
                         continue   # another item of this fetch, merged into the same listing, is still listed
                     if listing.status in _REFRESHABLE and listing.status != "removed":
+                        listing_alerts.removed(tx, listing, run.started_at)
                         listings.update(listing.id, {"status": "removed"})
                         run.counts["removed"] += 1
             except Exception:
@@ -238,16 +237,13 @@ class IngestionService:
             value, current = fetched.values.get(name), getattr(listing, name)
             if value is None or value == current:
                 continue
-            if name in fetched.assumed and current is not None:
-                continue   # an adapter's default never replaces a value a source actually gave
             update[name] = value
         amenities = fetched.values.get("amenities")
         if amenities and sorted(amenities) != sorted(listing.amenities):
             update["amenities"] = list(amenities)
 
         rent = update.get("advertised_rent_cents")
-        if rent is not None:
-            PriceHistoryMapper(tx).insert(listing.id, record_id, rent, at)
+        point_id = PriceHistoryMapper(tx).insert(listing.id, record_id, rent, at) if rent is not None else None
 
         outcome = "updated" if update else "unchanged"
         if listing.status in _REFRESHABLE:
@@ -259,8 +255,13 @@ class IngestionService:
             if status != listing.status:
                 update["status"] = status
                 outcome = "removed" if status == "removed" else "restored" if listing.status == "removed" else "updated"
+        if update.get("status") == "removed":
+            listing_alerts.removed(tx, listing, at)   # before the update: it still meets its searches
         if update:
-            listings.update(listing.id, update)
+            refreshed = listings.update(listing.id, update)
+            old_rent = listing.advertised_rent_cents
+            if point_id is not None and old_rent is not None and refreshed.status != "removed":
+                listing_alerts.price_changed(tx, refreshed, old_rent, rent, point_id)
         return outcome
 
 
@@ -277,11 +278,10 @@ def _root(listings: ListingMapper, listing: Listing) -> Listing:
 
 
 def _interval_minutes(source: ListingSource) -> float:
-    default = INTERVAL_MINUTES.get(adapter_name(source) or "", DEFAULT_INTERVAL_MINUTES)
     try:
-        minutes = float(source.config.get("interval_minutes", default))
+        minutes = float(source.config.get("interval_minutes", DEFAULT_INTERVAL_MINUTES))
     except (TypeError, ValueError):
-        minutes = default
+        minutes = DEFAULT_INTERVAL_MINUTES
     return max(minutes, 1.0)
 
 

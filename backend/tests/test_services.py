@@ -17,6 +17,7 @@ from roomly.main import create_app
 from roomly.mapper.account_mapper import SessionMapper, UserMapper
 from roomly.mapper.listing_mapper import ListingMapper
 from roomly.service.account_service import password_hash, token_hash
+from roomly.service.delivery_worker import DIGEST_HOUR_UTC
 
 pytestmark = pytest.mark.integration
 PASSWORD = "correct horse battery"
@@ -36,7 +37,8 @@ def account(client, email):
     return {"Authorization": f"Bearer {token}"}, UserDTO.from_entity(user).model_dump(mode="json")
 
 
-def listing(client, headers, **overrides):
+def listing(client, headers, *, approve=True, **overrides):
+    """Submit a listing as ``headers``; with ``approve``, an administrator then puts it in search."""
     body = {
         "address_line": "1 Test Street", "unit": "1A", "borough": "brooklyn", "postal_code": "11201",
         "advertised_rent_cents": 300_000, "bedrooms": 2, "bathrooms": 1.0, "area_sqft": 600,
@@ -44,7 +46,25 @@ def listing(client, headers, **overrides):
     } | overrides
     response = client.post("/listings", json=body, headers=headers)
     assert response.status_code == 201, response.text
-    return response.json()
+    card = response.json()
+    if not approve or card["status"] != "under_review":
+        return card
+    approved = client.post(f"/admin/listings/{card['id']}/approve", headers=approver(client))
+    if approved.status_code == 409 and "duplicate review" in approved.text:
+        return card     # a possible duplicate: the test reviews it
+    assert approved.status_code == 200, approved.text
+    return approved.json()["listing"]
+
+
+def approver(client):
+    """One administrator per app under test, made on first use."""
+    state = client.app.state
+    if getattr(state, "approver", None) is None:
+        headers, _ = account(client, f"approver-{secrets.token_hex(4)}@example.com")
+        with state.database.transaction() as tx:
+            tx.exec("UPDATE app_user SET role = 'admin' WHERE email LIKE 'approver-%%'")
+        state.approver = headers
+    return state.approver
 
 
 def group(client, owner, name="Crew"):
@@ -195,8 +215,8 @@ def test_duplicate_submission_and_admin_review(client, db):
     original = listing(client, headers)
     duplicate = listing(client, headers, advertised_rent_cents=310_000, bathrooms=1.5)
     assert duplicate["status"] == "under_review"
-    # A listing outside the search scope is stored but not searchable.
-    assert listing(client, headers, address_line="3 Far Away", borough=None)["status"] == "excluded"
+    # A submission waits for an administrator, in scope or not.
+    assert listing(client, headers, approve=False, address_line="3 Far Away", borough=None)["status"] == "under_review"
 
     assert client.get("/admin/duplicates", headers=headers).status_code == 403
     with db.transaction() as tx:
@@ -221,40 +241,59 @@ def test_duplicate_submission_and_admin_review(client, db):
     assert restored.status_code == 200 and restored.json()["status"] == "separate"
     assert client.get(f"/listings/{duplicate['id']}").json()["status"] == "searchable"
 
-    # A separate decision releases the held listing just like a split.
+    # Kept separate, a user's submission still waits for approval; then it can be approved.
     third = listing(client, headers, advertised_rent_cents=305_000, area_sqft=700)
     held = client.get("/admin/duplicates", headers=headers).json()["items"]
     assert held and held[0]["status"] == "queued"
-    kept = client.post(f"/admin/duplicates/{held[0]['id']}/keep-separate", headers=headers)
-    assert kept.status_code == 200 and kept.json()["status"] == "separate"
-    assert client.get(f"/listings/{third['id']}").json()["status"] == "searchable"
+    assert client.post(f"/admin/listings/{third['id']}/approve", headers=headers).status_code == 409
+    assert len(held) == 2    # it matches both the original and the listing split from it
+    for pair in held:
+        kept = client.post(f"/admin/duplicates/{pair['id']}/keep-separate", headers=headers)
+        assert kept.status_code == 200 and kept.json()["status"] == "separate"
+    assert client.get(f"/listings/{third['id']}").json()["status"] == "under_review"
+    approved = client.post(f"/admin/listings/{third['id']}/approve", headers=headers)
+    assert approved.status_code == 200 and approved.json()["listing"]["status"] == "searchable"
 
 
-def test_confirmed_same_unit_merges_automatically(client, db):
-    """R-2.3: a confirmed same-unit record merges at once; an administrator can still split it."""
+def test_a_submission_is_never_merged_without_an_administrator(client, db):
+    """A user's submission that is surely the same unit waits in duplicate review rather than
+    merging at once, as a feed record would (R-2.3); an administrator merges it there."""
     headers, _user = account(client, "person@example.com")
     original = listing(client, headers)
     # Same unit, bedrooms, bathrooms and area; only the price differs between the sources.
     again = listing(client, headers, advertised_rent_cents=295_000)
-    assert again["id"] == original["id"]
-    assert again["status"] == "searchable"
-    assert len(again["sources"]) == 2
-    assert "advertised_rent_cents" in again["conflicts"]
-
-    # Without a named unit the match is only possible: it waits for review.
-    building = listing(client, headers, address_line="9 Loft Lane", unit=None)
-    unsure = listing(client, headers, address_line="9 Loft Lane", unit=None)
-    assert (unsure["id"] != building["id"], unsure["status"]) == (True, "under_review")
+    assert again["id"] != original["id"] and again["status"] == "under_review"
 
     with db.transaction() as tx:
         UserMapper(tx).set_role("person@example.com", "admin")
-    merged = client.get("/admin/duplicates", params={"status": "merged"}, headers=headers).json()["items"]
-    assert len(merged) == 1 and merged[0]["confidence"] == pytest.approx(1.0)
-    queued = client.get("/admin/duplicates", headers=headers).json()["items"]
-    assert len(queued) == 1 and queued[0]["confidence"] == pytest.approx(0.8)
-    split = client.post(f"/admin/duplicates/{merged[0]['id']}/split", headers=headers)
-    assert split.status_code == 200 and split.json()["status"] == "separate"
-    assert len(client.get(f"/listings/{original['id']}").json()["sources"]) == 1
+    [queued] = client.get("/admin/duplicates", headers=headers).json()["items"]
+    assert queued["confidence"] == pytest.approx(1.0)
+    assert client.post(f"/admin/duplicates/{queued['id']}/merge", headers=headers).status_code == 200
+    survivor = client.get(f"/listings/{original['id']}").json()
+    assert len(survivor["sources"]) == 2 and "advertised_rent_cents" in survivor["conflicts"]
+
+
+def test_a_blank_zip_or_borough_is_no_disagreement_for_duplicates(client, db):
+    """A person who leaves out the ZIP still describes the same apartment; a known, different
+    ZIP or borough does not."""
+    headers, _user = account(client, "person@example.com")
+    original = listing(client, headers)                                   # 1 Test Street 1A, Brooklyn 11201
+    no_zip = listing(client, headers, approve=False, postal_code=None)
+    no_borough = listing(client, headers, approve=False, borough=None, postal_code=None)
+    other_zip = listing(client, headers, approve=False, postal_code="11222")
+    other_borough = listing(client, headers, approve=False, borough="manhattan", postal_code=None)
+
+    with db.transaction() as tx:
+        UserMapper(tx).set_role("person@example.com", "admin")
+    queue = client.get("/admin/duplicates", params={"limit": 50}, headers=headers).json()["items"]
+    paired = {pair["b"]["listing"]["id"] for pair in queue if pair["a"]["listing"]["id"] == original["id"]}
+    assert no_zip["id"] in paired and no_borough["id"] in paired
+    assert other_zip["id"] not in paired and other_borough["id"] not in paired
+    # Same unit, bedrooms, bathrooms and area, ZIP Unknown: 0.5 + 0.2 - 0.15 + 0.3, below a confirmed 0.9.
+    [pair] = [p for p in queue if p["b"]["listing"]["id"] == no_zip["id"] and p["a"]["listing"]["id"] == original["id"]]
+    assert pair["confidence"] == pytest.approx(0.85)
+    listed = client.get("/admin/listings", headers=headers).json()["items"]
+    assert {x["listing"]["id"]: x["queued_duplicates"] for x in listed}[no_zip["id"]] >= 1
 
 
 def test_admin_sources_reports_and_permissions(client, db):
@@ -349,7 +388,9 @@ def test_comparison_preview_save_share_and_change_tracking(client, db):
 
 
 def test_message_alerts_wait_for_quiet_hours_and_digest(db, client):
-    """UC-6 alt. 2: quiet hours or a digest defer a message alert; it arrives once the window opens."""
+    """UC-6 alt. 2: quiet hours or a digest defer a message alert; the DeliveryWorker delivers it
+    once the window opens."""
+    delivery = client.app.state.services.delivery
     owner_headers, _ = account(client, "owner@example.com")
     member_headers, _ = account(client, "member@example.com")
     crew = group_with(client, owner_headers, member_headers, "member@example.com")
@@ -365,15 +406,22 @@ def test_message_alerts_wait_for_quiet_hours_and_digest(db, client):
     over = {"quiet_start": (now - dt.timedelta(hours=3)).strftime("%H:%M"),
             "quiet_end": (now - dt.timedelta(hours=1)).strftime("%H:%M")}
     assert client.put("/me/notification-settings", json=over, headers=member_headers).status_code == 200
+    delivery.clock = lambda: now
+    delivery.run_once()
     inbox = client.get("/notifications", headers=member_headers).json()
     assert (inbox["total"], inbox["unread"]) == (1, 1)
 
-    # A digest also holds the alert at creation; the next inbox visit delivers the batch.
+    # A digest also holds the alert at creation; the worker delivers the batch at the digest hour.
     assert client.put("/me/notification-settings", json={"digest": True}, headers=member_headers).status_code == 200
     client.post(f"/groups/{crew['id']}/messages", json={"body": "Digest me"}, headers=owner_headers)
     with db.transaction() as tx:
         statuses = sorted(row[0] for row in tx.rows("SELECT status FROM notification"))
     assert statuses == ["deferred", "delivered"]
+    delivery.clock = lambda: now.replace(hour=DIGEST_HOUR_UTC + 1)
+    delivery.run_once()
+    assert client.get("/notifications", headers=member_headers).json()["total"] == 1
+    delivery.clock = lambda: now.replace(hour=DIGEST_HOUR_UTC)
+    delivery.run_once()
     assert client.get("/notifications", headers=member_headers).json()["total"] == 2
 
 

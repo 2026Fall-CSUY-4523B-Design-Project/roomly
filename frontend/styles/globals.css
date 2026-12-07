@@ -537,7 +537,9 @@ body { padding-bottom: var(--comparison-bar-height, 0px); }
 .inbox-item.unread::before { content: ""; position: absolute; left: 2px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .inbox-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .inbox-title { color: var(--muted); }
-.inbox-item.unread .inbox-title { color: var(--text); font-weight: 600; }
+.inbox-item.unread .inbox-headline { color: var(--text); font-weight: 600; }
+.inbox-kind { margin-right: 8px; vertical-align: 1px; }
+.inbox-detail { display: block; margin-top: 2px; font-size: .875rem; color: var(--muted); font-weight: 400; }
 .inbox-line time { flex-shrink: 0; color: var(--muted); font-size: .8rem; }
 .inbox-actions { display: flex; gap: 14px; margin-top: 4px; font-size: .875rem; }
 .inbox-actions a { color: var(--accent); text-decoration: none; }
@@ -631,5 +633,29 @@ body { padding-bottom: var(--comparison-bar-height, 0px); }
 .commute-list li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .commute-list p { margin: 2px 0 0; }
 .commute-form { margin-top: 16px; }
+.listing-form fieldset { display: grid; gap: 12px; border: 0; padding: 0; margin: 0; }
+.listing-form h3 { margin: 8px 0 0; font-size: 1rem; }
+.listing-form .row { display: flex; flex-wrap: wrap; gap: 12px; }
+.listing-form .row label { display: grid; gap: 4px; flex: 1 1 140px; }
+.listing-form .row label.grow { flex: 3 1 260px; }
+.listing-form > fieldset > label { display: grid; gap: 4px; }
+.listing-form .field-note { margin: 0; font-size: .875rem; }
+.listing-form .amenities { display: flex; flex-wrap: wrap; gap: 12px; }
+.listing-form details summary { cursor: pointer; }
+.listing-added .row { display: flex; gap: 12px; }
 .commute-form fieldset { display: grid; gap: 12px; border: 0; padding: 0; margin: 0; }
 .commute-form .row { display: flex; gap: 12px; }
+
+/* Admin listings tab */
+.admin-listing-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.admin-listing-filters label { display: grid; gap: 4px; font-size: 14px; }
+.admin-listing h3 { margin: 0 0 4px; font-size: 1.05rem; }
+.admin-listing p { margin: 4px 0; }
+.admin-listing .listing-notice { margin: 8px 0; }
+.admin-problems { padding-left: 28px; }
+.admin-listing-editor { margin-top: 12px; padding-top: 12px; border-top: 1px solid #e5e5e5; }
+.admin-focus { margin-bottom: 16px; }
+.button.danger { color: var(--error); }
+.badge.status-under_review { background: var(--warn-bg); color: var(--warn-text); }
+.badge.status-searchable { background: #e7f6ec; color: #1e6b3a; }
+.badge.status-removed { background: #f2f2f2; color: #666; }

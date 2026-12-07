@@ -43,9 +43,14 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         collector = Collector(app.state.services.ingestion) if settings.collector else None
         if collector is not None:
             collector.start()
+        delivery = app.state.services.delivery if settings.delivery else None
+        if delivery is not None:
+            delivery.start()
         try:
             yield
         finally:
+            if delivery is not None:
+                delivery.stop()
             if collector is not None:
                 collector.stop()
             database.close()
@@ -60,7 +65,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.state.database = database
     mailer = mailer or build_mailer(settings.mail, settings.app_url, settings.mail_url, settings.mail_secret)
     app.state.services = Services.build(database, mailer, RoutingSimulator(settings.routing),
-                                        AdapterRegistry(settings.rentcast_api_key))
+                                        AdapterRegistry())
     install_error_handlers(app)
     for router in ROUTERS:
         app.include_router(router)

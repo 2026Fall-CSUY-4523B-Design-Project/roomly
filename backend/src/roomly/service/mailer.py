@@ -1,4 +1,5 @@
-"""Transactional email: how the API asks for a verification or reset link to be sent.
+"""Transactional email: how the API asks for a verification or reset link, or an alert summary
+(R-6.1, the DeliveryWorker), to be sent.
 
 ``LogMailer`` (dev, tests) writes the link to the log. ``HttpMailer`` posts to the Cloudflare
 mail Worker (``mail/``), signing each request with the secret both sides share. Nothing here
@@ -21,6 +22,7 @@ from urllib.parse import quote
 logger = logging.getLogger(__name__)
 
 TEMPLATES = {"verify_email": "verify-email", "reset_password": "reset-password"}
+ALERTS = "alerts"   # a summary of delivered alerts: each item is a title and an app path, no token
 SEND_TIMEOUT_SECONDS = 5.0
 # Cloudflare answers the default "Python-urllib/x.y" agent with error 1010 before the Worker runs,
 # so every request names itself.
@@ -32,11 +34,18 @@ class MailError(Exception):
 
 
 @dataclass(frozen=True)
+class AlertItem:
+    title: str             # the notification title: never a private message body
+    path: str              # where it leads in the app, e.g. /listings/<id>
+
+
+@dataclass(frozen=True)
 class Message:
-    template: str          # a key of TEMPLATES
+    template: str          # a key of TEMPLATES, or ALERTS
     to: str
-    token: str             # the raw, single-use token; the Worker builds the link from it
+    token: str = ""        # the raw, single-use token; the Worker builds the link from it
     display_name: str | None = None
+    items: tuple[AlertItem, ...] = ()   # ALERTS only
 
 
 class Mailer(Protocol):
@@ -51,6 +60,10 @@ class LogMailer:
         self.app_url = app_url.rstrip("/")
 
     def send(self, message: Message) -> None:
+        if message.template == ALERTS:
+            lines = "; ".join(f"{item.title.splitlines()[0]} ({self.app_url}{item.path})" for item in message.items)
+            logger.info("mail %s to %s: %s", message.template, message.to, lines)
+            return
         link = f"{self.app_url}/{TEMPLATES[message.template]}?token={quote(message.token)}"
         logger.info("mail %s to %s: %s", message.template, message.to, link)
 
@@ -64,7 +77,11 @@ class HttpMailer:
         self.timeout = timeout
 
     def send(self, message: Message) -> None:
-        data: dict[str, str] = {"token": message.token}
+        data: dict[str, object] = {}
+        if message.template == ALERTS:
+            data["items"] = [{"title": item.title, "path": item.path} for item in message.items]
+        else:
+            data["token"] = message.token
         if message.display_name:
             data["display_name"] = message.display_name
         body = json.dumps({"template": message.template, "to": message.to, "data": data}).encode()

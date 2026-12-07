@@ -1,7 +1,7 @@
 """SQL for listings, their sources and provenance, duplicate review and data reports."""
 
 import datetime as dt
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from typing import Any, Literal
 from uuid import UUID
 
@@ -21,7 +21,7 @@ _RECORD = columns(SourceRecord)
 _CANDIDATE = columns(DuplicateCandidate)
 _REPORT = columns(DataReport)
 
-_LISTING_WRITABLE = frozenset(f.name for f in fields(Listing)) - {"id", "created_at", "updated_at"}
+_LISTING_WRITABLE = frozenset(f.name for f in fields(Listing)) - {"id", "created_at", "updated_at", "listed_at"}
 _JSON_COLUMNS = frozenset({"conflicts", "config", "raw_values"})
 
 ListingSort = Literal["newest", "rent_asc", "rent_desc"]
@@ -52,6 +52,9 @@ class ListingFilter:
     west: float | None = None
     north: float | None = None
     east: float | None = None
+    # alerts (R-6.1): one listing, or listings that entered search after a moment
+    listing_id: UUID | None = None
+    listed_after: dt.datetime | None = None    # entered search after this (new-match alerts)
 
 
 _CLAUSES: list[tuple[str, str]] = [
@@ -66,6 +69,8 @@ _CLAUSES: list[tuple[str, str]] = [
     ("north", "latitude <= %(north)s"),
     ("west", "longitude >= %(west)s"),
     ("east", "longitude <= %(east)s"),
+    ("listing_id", "id = %(listing_id)s"),
+    ("listed_after", "listed_at > %(listed_after)s"),
 ]
 
 
@@ -114,6 +119,21 @@ class ListingMapper(Mapper):
         assert listing is not None
         return listing
 
+    def list_for_admin(self, statuses: tuple[str, ...], query: str | None, limit: int,
+                       offset: int) -> tuple[list[Listing], int]:
+        """Listings in any of ``statuses``, newest first; ``query`` matches title, address or unit."""
+        where = [self.tx.any_of("status", "statuses", "text")]
+        params: dict[str, Any] = {"statuses": list(statuses), "limit": limit, "offset": offset}
+        if query:
+            where.append("(lower(coalesce(title, '')) LIKE %(q)s OR lower(coalesce(address_line, '')) LIKE %(q)s"
+                         " OR lower(coalesce(unit, '')) LIKE %(q)s)")
+            params["q"] = "%" + query.lower().replace("\\", "").replace("%", "").replace("_", "") + "%"
+        clause = " AND ".join(where)
+        total = int(self._scalar(f"SELECT count(*) FROM listing WHERE {clause}", params))
+        sql = f"""SELECT {_LISTING} FROM listing WHERE {clause}
+                   ORDER BY created_at DESC, id LIMIT %(limit)s OFFSET %(offset)s"""
+        return self._all(Listing, sql, params), total
+
     def lock(self, listing_id: UUID) -> Listing | None:
         return self._one(Listing, f"SELECT {_LISTING} FROM listing WHERE id = %(id)s FOR UPDATE", {"id": listing_id})
 
@@ -127,22 +147,32 @@ class ListingMapper(Mapper):
             {"id": listing_id, "status": status, "merged": merged_into_id},
         )
 
-    def find_same_unit(self, postal_code: str | None, address_line: str, unit: str | None) -> list[Listing]:
-        """Candidates for the same apartment: same normalized address and unit. Never proof (R-2.3)."""
+    def find_same_unit(self, postal_code: str | None, borough: str | None, address_line: str,
+                       unit: str | None) -> list[Listing]:
+        """Candidates for the same apartment: same normalized address and unit, and no postal code or
+        borough that disagrees. An Unknown one on either side is no disagreement: a person who
+        leaves the ZIP blank still describes the same apartment. Never proof (R-2.3)."""
         sql = f"""
             SELECT {_LISTING} FROM listing
              WHERE status IN ('searchable', 'under_review')
-               AND postal_code IS NOT DISTINCT FROM %(postal)s
+               AND (postal_code IS NULL OR CAST(%(postal)s AS text) IS NULL OR postal_code = %(postal)s)
+               AND (borough IS NULL OR CAST(%(borough)s AS text) IS NULL OR borough = %(borough)s)
                AND lower(address_line) = lower(%(address)s)
                AND lower(coalesce(unit, '')) = lower(coalesce(%(unit)s, ''))
              ORDER BY created_at"""
-        return self._all(Listing, sql, {"postal": postal_code, "address": address_line, "unit": unit})
+        return self._all(Listing, sql, {"postal": postal_code, "borough": borough, "address": address_line,
+                                        "unit": unit})
 
     def search(self, f: ListingFilter, sort: ListingSort) -> list[Listing]:
         """Every searchable listing that meets the hard constraints, in one SQL statement (UC-3).
         The page is cut after ranking, which compares each result with the others."""
         where, params = self._where(f)
         return self._all(Listing, f"SELECT {_LISTING} FROM listing WHERE {where} ORDER BY {_ORDER[sort]}", params)
+
+    def matches(self, f: ListingFilter, listing_id: UUID) -> bool:
+        """Whether one listing is searchable and meets these hard constraints."""
+        where, params = self._where(replace(f, listing_id=listing_id))
+        return bool(self._scalar(f"SELECT count(*) FROM listing WHERE {where}", params))
 
     def _where(self, f: ListingFilter) -> tuple[str, dict[str, Any]]:
         clauses = ["status = 'searchable'"]
@@ -281,17 +311,26 @@ class SourceRecordMapper(Mapper):
              ORDER BY r.collected_at DESC"""
         return self._all(SourceRecordView, sql, {"id": listing_id})
 
+    def submitter_names(self, listing_id: UUID) -> list[str]:
+        """Who typed in this listing's records: display name, else email."""
+        sql = """
+            SELECT DISTINCT coalesce(u.display_name, u.email) FROM source_record r
+              JOIN app_user u ON u.id = r.submitted_by
+             WHERE r.listing_id = %(id)s AND coalesce(u.display_name, u.email) IS NOT NULL"""
+        return sorted(str(row[0]) for row in self.tx.rows(sql, {"id": listing_id}))
+
     def clear_submitter(self, user_id: UUID) -> int:
         return self._exec("UPDATE source_record SET submitted_by = NULL WHERE submitted_by = %(id)s", {"id": user_id})
 
 
 class PriceHistoryMapper(Mapper):
-    def insert(self, listing_id: UUID, source_record_id: UUID | None, rent_cents: int, observed_at: dt.datetime) -> None:
-        self._exec(
+    def insert(self, listing_id: UUID, source_record_id: UUID | None, rent_cents: int, observed_at: dt.datetime) -> int:
+        """Returns the new point's id, which names the price-change event of its alerts."""
+        return int(self._scalar(
             """INSERT INTO listing_price_history (listing_id, source_record_id, rent_cents, observed_at)
-               VALUES (%(listing_id)s, %(record)s, %(rent)s, %(at)s)""",
+               VALUES (%(listing_id)s, %(record)s, %(rent)s, %(at)s) RETURNING id""",
             {"listing_id": listing_id, "record": source_record_id, "rent": rent_cents, "at": observed_at},
-        )
+        ))
 
     def list_for_listing(self, listing_id: UUID) -> list[PricePoint]:
         sql = f"SELECT {columns(PricePoint)} FROM listing_price_history WHERE listing_id = %(id)s ORDER BY observed_at"

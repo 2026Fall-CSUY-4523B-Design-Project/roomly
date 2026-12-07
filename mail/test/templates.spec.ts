@@ -61,3 +61,45 @@ describe("render", () => {
     }
   });
 });
+
+describe("render alerts", () => {
+  const items = [
+    { title: "Price drop: 88 Bedford Ave 2R\n$3,650 → $3,500/mo · in your comparison “Williamsburg”", path: "/listings/abc-123" },
+    { title: "New message from Alex in Bushwick crew", path: "/groups/def-456" },
+  ];
+
+  it("lists every alert with a link into the app and points at the inbox", () => {
+    const mail = render("alerts", { items, display_name: "Maya" }, "https://roomly.bid/");
+    expect(mail.subject).toBe("2 updates on Roomly");
+    expect(mail.text.startsWith("Hi Maya,")).toBe(true);
+    expect(mail.text).toContain("- Price drop: 88 Bedford Ave 2R\n  $3,650 → $3,500/mo");
+    expect(mail.text).toContain("https://roomly.bid/listings/abc-123");
+    expect(mail.html).toContain('href="https://roomly.bid/groups/def-456"');
+    expect(mail.html).toContain('href="https://roomly.bid/notifications"');
+    expect(mail.html).not.toContain("<img");
+  });
+
+  it("uses the headline as the subject of a single alert", () => {
+    const mail = render("alerts", { items: [items[0]] }, "https://roomly.bid");
+    expect(mail.subject).toBe("Price drop: 88 Bedford Ave 2R");
+  });
+
+  it("escapes titles and rejects paths that could leave the site", () => {
+    const mail = render("alerts", { items: [{ title: "<b>x</b>", path: "/listings/1" }] }, "https://roomly.bid");
+    expect(mail.html).toContain("&lt;b&gt;x&lt;/b&gt;");
+    for (const path of ["https://evil.test", "//evil.test", "/listings?x=1", '/a"onclick="x', "listings/1"]) {
+      expect(() => render("alerts", { items: [{ title: "x", path }] }, "https://roomly.bid")).toThrowError(
+        TemplateProblemError,
+      );
+    }
+  });
+
+  it("rejects an empty or oversized list and needs no token", () => {
+    expect(() => render("alerts", { items: [] }, "https://roomly.bid")).toThrowError(TemplateProblemError);
+    const many = Array.from({ length: 21 }, () => ({ title: "x", path: "/notifications" }));
+    expect(() => render("alerts", { items: many }, "https://roomly.bid")).toThrowError(TemplateProblemError);
+    expect(() => render("alerts", { items: [{ title: "x".repeat(201), path: "/" }] }, "https://roomly.bid")).toThrowError(
+      TemplateProblemError,
+    );
+  });
+});
