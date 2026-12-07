@@ -23,21 +23,27 @@ Listing alerts (UC-6, R-6.1 to R-6.4): `service/listing_alerts.py` records `pric
 `removed` alerts inside the ingestion transaction that changes the listing, for everyone who saved
 a comparison holding it and every saved search with alerts on that it meets (hard constraints
 only). `service/delivery_worker.py` holds the DeliveryWorker (`ROOMLY_DELIVERY`, on by default in
-prod), which every minute turns listings first stored since a saved search's `last_matched_at`
+prod), which every minute turns listings that entered search (`listed_at`) since a saved search's `last_matched_at`
 into `new_match` alerts (commute limit included), rechecks every pending or deferred alert and
 delivers, defers (quiet hours; a digest until 13:00 UTC) or suppresses it, and emails one summary
 per recipient through the mail Worker's `alerts` template, retrying a failed email for a day.
 
+Listing approval (UC-2): a listing a user submits waits (`under_review`) until an administrator
+approves it on the admin page's Listings tab (`AdminService.approve_listing`), and a possible
+duplicate of it is queued for review rather than merged. The administrator can also correct any
+listing's values, remove it and restore it. `listing.listed_at`, set by trigger the first time a
+listing becomes searchable, is what new-match alerts look at, so an approved listing alerts like
+a new one.
+
 Feed ingestion (UC-2, R-2.1 to R-2.4): `service/sources.py` holds the SourceAdapter interface and
-its adapters, `SampleFeedAdapter` (the free, offline simulator over the NYC places in
+its one adapter, `SampleFeedAdapter` (the free, offline simulator over the NYC places in
 `service/sample_catalog.py`, with a `market` mode in which rents change and listings leave and
-return over time, and an `outage` mode) and
-`RentCastAdapter` (RentCast's long-term rental listings API, key in `ROOMLY_RENTCAST_API_KEY`).
+return over time, and an `outage` mode). Roomly reads no live listings API.
 `service/ingestion_service.py` holds IngestionService, which stores each fetched record through
 `place_new_record` (the same path as a manual entry) or refreshes the listing it already belongs
 to, marks removed what a complete fetch no longer returns, and the Collector thread
 (`ROOMLY_COLLECTOR`, on by default in prod) that runs each enabled feed when its `interval_minutes`
-has passed (default hourly, weekly for RentCast). After a failed run the collector retries in 5,
+has passed (default hourly). After a failed run the collector retries in 5,
 10, 20… minutes, never more often than the interval, until a run succeeds.
 
 ## Tests
@@ -51,7 +57,7 @@ in CI.
 | `test_services` | every use case through HTTP: groups, listings, admin review, search, comparison, rooms, notifications, account deletion |
 | `test_ranking` | explained ranking (R-3.3), stated preferences (R-3.4), commute in the ranking, the per-member fit matrix |
 | `test_alerts` | new-match, price-change and removal alerts and who receives them, the DeliveryWorker's recheck, quiet hours, digest, and email retry |
-| `test_ingestion` | the SampleFeed and RentCast adapters (RentCast faked, never called), runs through `POST /admin/ingest`: new, held, merged, updated, removed and restored listings, removal of what a complete fetch no longer lists, retries, a failed fetch, the collector's interval and backoff |
+| `test_ingestion` | the SampleFeed simulator and its market, runs (with a scripted test feed for partial fetches, inactive listings and failures) through `POST /admin/ingest`: new, held, merged, updated, removed and restored listings, removal of what a complete fetch no longer lists, retries, a failed fetch, the collector's interval and backoff |
 | `test_auth` | the account lifecycle and sessions, on both engines |
 | `test_auth_email` | email confirmation, password reset, send throttling, mail failures, the mail client's signature, the 0002 backfill |
 | `test_dto` | validation rules, 422 locations, the OpenAPI document |

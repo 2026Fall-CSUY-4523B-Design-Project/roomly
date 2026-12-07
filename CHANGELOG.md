@@ -4,6 +4,20 @@ All notable changes to this project are documented here, following [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+- Administrator approval of user listings: a listing a user adds waits until an administrator
+  approves it, and only then appears in search and new-match alerts. The administrator page has a
+  **Listings** tab (the default) to review submissions, see why one cannot be approved yet, edit
+  any listing's values, reject, remove and restore; **Correct listing** on a data report opens
+  that listing's editor. A user's possible duplicate is queued for review, never merged at once.
+  New-match alerts now count from when a listing entered search (`listing.listed_at`, migration
+  0004), so an approved listing alerts like a new one.
+- The duplicate check no longer misses a listing whose ZIP code or borough is left blank: an
+  Unknown value on either side is no disagreement, though such a match is always left for review.
+- `/listings/new` and an **Add listing** button in the header for signed-in users: manual entry of a
+  listing found elsewhere (`POST /listings`), with an optional link kept as its source. After saving,
+  the page says the listing waits for an administrator before it appears in search.
+
 ### Changed
 - SampleFeed simulates a listings API instead of RentCast for development and demos: its catalog
   (`backend/src/roomly/service/sample_catalog.py`) grows from 9 to 45 synthetic listings across
@@ -11,6 +25,14 @@ All notable changes to this project are documented here, following [Keep a Chang
   time (one market period a day, `period_hours` to change it), so runs produce price-change and
   removal alerts. The seed turns the market on and runs SampleFeed once, so a fresh database
   starts with every listing. New SampleFeed sources from the admin page use the market too.
+- The demo accounts are now `user1`, `user2` and `user3`, all with password `user` (user1 owns
+  "Bushwick crew", user2 is a member, user3 is outside it and owns "Astoria search"). user1 starts
+  without quiet hours, so alerts arrive as soon as they are made.
+
+### Removed
+- The RentCast adapter, its `ROOMLY_RENTCAST_API_KEY` setting and its option on the admin page.
+  Roomly reads no live listings API: feed listings come from the SampleFeed simulator, and others
+  are entered by hand.
 
 ## [2.2.1] - 2026-11-21
 

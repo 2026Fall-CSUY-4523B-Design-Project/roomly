@@ -23,8 +23,8 @@ URL_PATTERN = re.compile(r"^https?://\S+$")
 MIN_LEASE_DAYS = 30  # R-2.1
 
 
-class ManualListingRequest(DTO):
-    """A listing typed in by a signed-in user. Leave a field out when it is not known."""
+class ListingValues(DTO):
+    """A listing's own values, as a person types them. Leave a field out when it is not known."""
 
     address_line: str = Field(min_length=1, max_length=200)
     borough: Borough | None = None
@@ -46,7 +46,6 @@ class ManualListingRequest(DTO):
     amenities: list[Annotated[str, StringConstraints(min_length=1, max_length=40)]] = Field(
         default_factory=list, max_length=40)
     availability: Availability = "unknown"
-    original_url: str | None = Field(default=None, pattern=URL_PATTERN, max_length=2000)
 
     def check(self) -> list[tuple[str, str]]:
         problems = []
@@ -55,6 +54,12 @@ class ManualListingRequest(DTO):
         if self.net_effective_rent_cents is not None and self.lease_term_months is None:
             problems.append(("lease_term_months", "net-effective rent needs the lease term it is spread over"))
         return problems
+
+
+class ManualListingRequest(ListingValues):
+    """A listing typed in by a signed-in user. It waits for an administrator before it is searchable."""
+
+    original_url: str | None = Field(default=None, pattern=URL_PATTERN, max_length=2000)
 
 
 class ReportRequest(DTO):

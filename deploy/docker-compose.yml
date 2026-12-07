@@ -50,7 +50,6 @@ services:
       ROOMLY_APP_URL: ${ROOMLY_APP_URL:-https://roomly.bid}
       ROOMLY_MAIL_URL: ${ROOMLY_MAIL_URL:-https://mail.roomly.bid}
       ROOMLY_MAIL_SECRET: ${ROOMLY_MAIL_SECRET:?ROOMLY_MAIL_SECRET is required}
-      ROOMLY_RENTCAST_API_KEY: ${ROOMLY_RENTCAST_API_KEY:-}
     ports:
       - 127.0.0.1:8000:8000
     tmpfs:

@@ -65,7 +65,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.state.database = database
     mailer = mailer or build_mailer(settings.mail, settings.app_url, settings.mail_url, settings.mail_secret)
     app.state.services = Services.build(database, mailer, RoutingSimulator(settings.routing),
-                                        AdapterRegistry(settings.rentcast_api_key))
+                                        AdapterRegistry())
     install_error_handlers(app)
     for router in ROUTERS:
         app.include_router(router)

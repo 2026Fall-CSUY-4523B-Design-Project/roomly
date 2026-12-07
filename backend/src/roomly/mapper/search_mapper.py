@@ -82,5 +82,5 @@ class SavedSearchMapper(Mapper):
         return self._all(SavedSearch, sql, {"id": user_id})
 
     def set_matched(self, search_id: UUID, at: dt.datetime) -> None:
-        """The new-match watermark: listings first stored after it are new to this search."""
+        """The new-match watermark: listings that entered search after it are new to this search."""
         self._exec("UPDATE saved_search SET last_matched_at = %(at)s WHERE id = %(id)s", {"id": search_id, "at": at})

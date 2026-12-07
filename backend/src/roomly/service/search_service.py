@@ -209,12 +209,12 @@ class SearchService:
         return self.search(criteria, sort, limit, offset, user=user, weights=weights)
 
     def new_matches(self, saved: SavedSearch, since: dt.datetime) -> list[Listing] | None:
-        """Searchable listings first stored after ``since`` that meet a saved search, commute limit
+        """Searchable listings that entered search after ``since`` that meet a saved search, commute limit
         included (R-6.1 new-match alerts). None when the routing service is down and the search has
         a commute limit: the caller tries again later rather than alerting on a guess."""
         criteria = SearchCriteria.model_validate(saved.criteria)
         with self.db.transaction() as tx:
-            listings = ListingMapper(tx).search(replace(listing_filter(criteria), created_after=since), "newest")
+            listings = ListingMapper(tx).search(replace(listing_filter(criteria), listed_after=since), "newest")
             destinations = CommuteMapper(tx).list_for_user(saved.user_id)
         limit = criteria.max_commute_minutes
         if limit is None or not listings or not destinations:

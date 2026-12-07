@@ -4,9 +4,10 @@ Run: ``script/seed.sh`` (or ``uv run python -m roomly.seed`` from ``backend/``).
 ``--reset`` empties every table except ``schema_migration`` first; that is a development
 shortcut and is refused in prod.
 
-The demo accounts all use the password ``roomly1234``. Maya owns the group, Alex and Sam are
-members, Priya has invited Maya to a second group, and the listings cover a full card, a
-studio with Unknown values, a three-bedroom, and a held duplicate.
+The demo accounts sign in with a username, ``user1`` to ``user3``, and the password ``user``.
+user1 owns the group and user2 is a member; user3 is outside it and has invited user1 to a second
+group. The listings cover a full card, a studio with Unknown values, a three-bedroom, and a held
+duplicate.
 
 After those fixtures, the seed runs the SampleFeed simulator once, which adds the rest of its
 NYC places (``roomly.service.sample_catalog``). The SampleFeed source simulates a live market, so
@@ -42,10 +43,10 @@ from roomly.service.comparison_service import snapshot
 from roomly.service.ingestion_service import IngestionService
 from roomly.service.sources import AdapterRegistry
 
-PASSWORD = "roomly1234"
-DOMAIN = "@roomly.test"
-# The demo administrator signs in with a short username instead of an email address. The seed is
-# for development only (main() refuses prod), so this weak login never reaches a real deployment.
+# The demo accounts sign in with a short username instead of an email address. The seed is for
+# development only (main() refuses prod), so these weak logins never reach a real deployment.
+# Without an email address they cannot reset a password, and a group can't invite them by email.
+PASSWORD = "user"
 ADMIN_LOGIN = "admin"
 ADMIN_PASSWORD = "admin"
 NOW = dt.datetime.now(dt.UTC)
@@ -60,8 +61,8 @@ _TABLES = [
 ]
 
 
-def _user(tx: Tx, email: str, name: str) -> UUID:
-    user = UserMapper(tx).insert(email + DOMAIN, password_hash(PASSWORD), name, verified=True)
+def _user(tx: Tx, username: str, name: str) -> UUID:
+    user = UserMapper(tx).insert(username, password_hash(PASSWORD), name, verified=True)
     return user.id
 
 
@@ -85,15 +86,14 @@ def _reset(tx: Tx) -> None:
 
 
 def seed(tx: Tx) -> dict[str, int]:
-    maya = _user(tx, "maya", "Maya Chen")
-    alex = _user(tx, "alex", "Alex Rivera")
-    sam = _user(tx, "sam", "Sam Okafor")
-    priya = _user(tx, "priya", "Priya Nair")
+    user1 = _user(tx, "user1", "User 1")
+    user2 = _user(tx, "user2", "User 2")
+    user3 = _user(tx, "user3", "User 3")
     UserMapper(tx).insert(ADMIN_LOGIN, password_hash(ADMIN_PASSWORD), "Roomly Admin", verified=True)
     UserMapper(tx).set_role(ADMIN_LOGIN, "admin")
     UserMapper(tx).update_notification_settings(
-        maya, kinds=list(NotificationSettingsDTO().kinds), email=True, digest=False,
-        quiet_start=dt.time(22, 0), quiet_end=dt.time(7, 0))
+        user1, kinds=list(NotificationSettingsDTO().kinds), email=True, digest=False,
+        quiet_start=None, quiet_end=None)
 
     sources = SourceMapper(tx)
     feed = sources.find_by_name("SampleFeed") or sources.insert(
@@ -154,36 +154,36 @@ def seed(tx: Tx) -> dict[str, int]:
     groups = GroupMapper(tx)
     crew = groups.insert("Bushwick crew")
     members = MembershipMapper(tx)
-    for user_id, role in ((maya, "owner"), (alex, "member"), (sam, "member")):
+    for user_id, role in ((user1, "owner"), (user2, "member")):
         members.insert(crew.id, user_id, role)
 
     invitations = InvitationMapper(tx)
-    accepted = invitations.insert(crew.id, "sam" + DOMAIN, maya, NOW + dt.timedelta(days=7))
+    accepted = invitations.insert(crew.id, "user2", user1, NOW + dt.timedelta(days=7))
     invitations.respond(accepted.id, "accepted")
-    invitations.insert(crew.id, "jordan@example.com", maya, NOW + dt.timedelta(days=7))
+    invitations.insert(crew.id, "jordan@example.com", user1, NOW + dt.timedelta(days=7))
 
     astoria = groups.insert("Astoria search")
-    members.insert(astoria.id, priya, "owner")
-    invitations.insert(astoria.id, "maya" + DOMAIN, priya, NOW + dt.timedelta(days=5))
+    members.insert(astoria.id, user3, "owner")
+    invitations.insert(astoria.id, "user1", user3, NOW + dt.timedelta(days=5))
 
     comparisons = ComparisonMapper(tx)
-    shared = comparisons.insert(maya, crew.id, "Top three")
+    shared = comparisons.insert(user1, crew.id, "Top three")
     for position, listing_id in enumerate((knickerbocker, steinway, harlem), start=1):
         listing = ListingMapper(tx).find(listing_id)
         assert listing is not None
         comparisons.add_listing(shared.id, position, listing_id, snapshot(listing))
-    personal = comparisons.insert(alex, None, "Knickerbocker vs Steinway")
+    personal = comparisons.insert(user2, None, "Knickerbocker vs Steinway")
     for position, listing_id in enumerate((knickerbocker, steinway), start=1):
         listing = ListingMapper(tx).find(listing_id)
         assert listing is not None
         comparisons.add_listing(personal.id, position, listing_id, snapshot(listing))
 
     messages = MessageMapper(tx)
-    first = messages.insert(crew.id, alex, "Rent dropped to $3,200 on the Knickerbocker one!",
+    first = messages.insert(crew.id, user2, "Rent dropped to $3,200 on the Knickerbocker one!",
                             knickerbocker, None)
-    second = messages.insert(crew.id, sam, "Harlem is big but the broker fee hurts.",
+    second = messages.insert(crew.id, user2, "Harlem is big but the broker fee hurts.",
                              None, shared.id)
-    third = messages.insert(crew.id, maya, "Saturday 11am works for me.", None, None)
+    third = messages.insert(crew.id, user1, "Saturday 11am works for me.", None, None)
     tx.exec("UPDATE message SET sent_at = %(at)s WHERE id = %(id)s",
             {"id": first.id, "at": NOW - dt.timedelta(days=3)})
     tx.exec("UPDATE message SET sent_at = %(at)s WHERE id = %(id)s",
@@ -191,30 +191,26 @@ def seed(tx: Tx) -> dict[str, int]:
     tx.exec("UPDATE message SET sent_at = %(at)s WHERE id = %(id)s",
             {"id": third.id, "at": NOW - dt.timedelta(hours=1)})
     reactions = ReactionMapper(tx)
-    reactions.upsert(first.id, alex, "🎉")
-    reactions.upsert(first.id, sam, "🎉")
-    reactions.upsert(second.id, maya, "👍")
+    reactions.upsert(first.id, user1, "🎉")
+    reactions.upsert(second.id, user1, "👍")
 
     polls = PollMapper(tx)
-    poll = polls.insert(crew.id, maya, "Which one do we tour first?")
+    poll = polls.insert(crew.id, user1, "Which one do we tour first?")
     options = [polls.add_option(poll.id, index, text) for index, text in enumerate(
         ("214 Knickerbocker Ave", "560 W 144th St", "Keep looking"), start=1)]
-    polls.upsert_vote(poll.id, maya, options[0].id)
-    polls.upsert_vote(poll.id, alex, options[0].id)
-    polls.upsert_vote(poll.id, sam, options[1].id)
+    polls.upsert_vote(poll.id, user1, options[0].id)
+    polls.upsert_vote(poll.id, user2, options[1].id)
 
     notifications = NotificationMapper(tx)
     for recipient, kind, event, title, group_id, listing_id, read in (
-        (maya, "new_match", knickerbocker,
+        (user1, "new_match", knickerbocker,
          "New match for “2BR in Brooklyn under $3.5k”\n214 Knickerbocker Ave 3F · 2 bd · $3,350/mo",
          None, knickerbocker, True),
-        (maya, "price_change", knickerbocker,
+        (user1, "price_change", knickerbocker,
          "Price drop: 214 Knickerbocker Ave 3F\n$3,350 → $3,200/mo · matches your saved search “2BR in Brooklyn under $3.5k”",
          None, knickerbocker, False),
-        (maya, "message", first.id, "New message from Alex Rivera in Bushwick crew", crew.id, None, False),
-        (sam, "message", first.id, "New message from Alex Rivera in Bushwick crew", crew.id, None, False),
-        (alex, "message", third.id, "New message from Maya Chen in Bushwick crew", crew.id, None, False),
-        (sam, "message", third.id, "New message from Maya Chen in Bushwick crew", crew.id, None, False),
+        (user1, "message", first.id, "New message from User 2 in Bushwick crew", crew.id, None, False),
+        (user2, "message", third.id, "New message from User 1 in Bushwick crew", crew.id, None, False),
     ):
         row = notifications.insert_once(
             recipient_id=recipient, kind=kind, event_id=event, title=title, status="delivered",
@@ -222,24 +218,24 @@ def seed(tx: Tx) -> dict[str, int]:
         if row is not None and read:
             notifications.mark_read(row.id, recipient)
 
-    ReportMapper(tx).insert(steinway, sam, "wrong_value", "The rent changed at the source.")
+    ReportMapper(tx).insert(steinway, user2, "wrong_value", "The rent changed at the source.")
 
     searches = SavedSearchMapper(tx)
-    searches.insert(maya, "2BR in Brooklyn under $3.5k",
+    searches.insert(user1, "2BR in Brooklyn under $3.5k",
                     {"boroughs": ["brooklyn"], "max_rent_cents": 350_000, "min_bedrooms": 2}, {}, True)
-    searches.insert(maya, "Studios in Queens", {"boroughs": ["queens"], "max_bedrooms": 0}, {}, True)
+    searches.insert(user1, "Studios in Queens", {"boroughs": ["queens"], "max_bedrooms": 0}, {}, True)
 
     commutes = CommuteMapper(tx)
-    commutes.insert(maya, "NYU Tandon", "6 MetroTech Center, Brooklyn, NY 11201",
+    commutes.insert(user1, "NYU Tandon", "6 MetroTech Center, Brooklyn, NY 11201",
                     40.6943, -73.9865, "transit")
-    commutes.insert(maya, "Climbing gym", "575 Degraw St, Brooklyn, NY 11217", None, None, "bike")
+    commutes.insert(user1, "Climbing gym", "575 Degraw St, Brooklyn, NY 11217", None, None, "bike")
 
     return {
-        "users": 5,
+        "users": 4,
         "listings": 4,
         "groups": 2,
         "messages": 3,
-        "notifications": 6,
+        "notifications": 4,
         "duplicate_candidates": 1,
         "saved_searches": 2,
     }
@@ -262,7 +258,8 @@ def main(argv: list[str] | None = None) -> int:
         with database.transaction() as tx:
             if args.reset:
                 _reset(tx)
-            elif UserMapper(tx).find_by_email("maya" + DOMAIN) is not None:
+            elif any(UserMapper(tx).find_by_email(login) is not None
+                     for login in ("user1", "maya@roomly.test")):    # the second: seeds before user1
                 print("demo data is already present; run script/seed.sh --reset to replace it")
                 return 0
         with database.transaction() as tx:
@@ -279,9 +276,9 @@ def main(argv: list[str] | None = None) -> int:
           + (f"; error: {run.error}" if run.error else ""))
     print()
     print(f"sign in with any of these (password: {PASSWORD}):")
-    for email, role in (("maya", "owner of Bushwick crew"), ("alex", "member"),
-                        ("sam", "member"), ("priya", "owner of Astoria search")):
-        print(f"  {email + DOMAIN:<22} {role}")
+    for username, role in (("user1", "owner of Bushwick crew"), ("user2", "member of Bushwick crew"),
+                           ("user3", "owner of Astoria search; not in Bushwick crew")):
+        print(f"  {username:<8} {role}")
     print(f"administrator: username {ADMIN_LOGIN}, password {ADMIN_PASSWORD}")
     return 0
 

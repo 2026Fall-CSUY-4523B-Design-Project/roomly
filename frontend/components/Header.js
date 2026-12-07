@@ -34,6 +34,7 @@ export default function Header() {
         </Link>
         {user?.role === "admin" && <Link href="/admin"><a>Admin</a></Link>}
         {loading ? <span role="status">Checking session…</span> : user ? <>
+          <Link href="/listings/new"><a className="button">Add listing</a></Link>
           <span>{user.display_name || user.email}</span>
           <button className="button secondary" onClick={leave} disabled={pending}>{pending ? "Signing out…" : "Sign out"}</button>
         </> : <Link href="/sign-in"><a className="button">Sign in</a></Link>}

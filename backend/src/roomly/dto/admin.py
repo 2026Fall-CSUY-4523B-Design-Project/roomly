@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import Field, StrictBool
 
 from roomly.dto.base import DTO
-from roomly.dto.listing import ListingSummaryDTO
+from roomly.dto.listing import ListingCardDTO, ListingSummaryDTO, ListingValues
 from roomly.entity import ListingSource
 
 if TYPE_CHECKING:
@@ -69,6 +69,23 @@ class DuplicateDTO(DTO):
     b: DuplicateSideDTO
 
 
+# The listings tab's filters: "pending" is a listing waiting for an administrator (under_review).
+ListingState = Literal["pending", "searchable", "excluded", "removed", "all"]
+
+
+class EditListingRequest(ListingValues):
+    """An administrator's correction: the listing's values become exactly these (left out = Unknown)."""
+
+
+class AdminListingDTO(DTO):
+    """One listing in the administrator's list, with what stands between it and search."""
+
+    listing: ListingCardDTO
+    submitted_by: list[str]          # who typed it in, for a user's submission
+    queued_duplicates: int           # pairs waiting in duplicate review; approve those there first
+    scope_problems: list[str]        # why it cannot be searchable as it stands (R-2.1)
+
+
 class ResolveReportRequest(DTO):
     status: Literal["resolved", "dismissed"]
 
@@ -78,8 +95,8 @@ class IngestionRunDTO(DTO):
     in which case no listing changed. Counts: created (searchable), excluded (stored, out of search
     scope), held (queued for duplicate review), merged (into a confirmed duplicate), updated,
     unchanged, removed (the source reports it inactive or, in a complete fetch, no longer lists it),
-    restored, skipped and failed. ``complete`` is False when the fetch stopped at its page cap
-    (RentCast ``max_pages``): listings it did not return were kept, not removed."""
+    restored, skipped and failed. ``complete`` is False when the adapter stopped before reading
+    everything the source lists: listings it did not return were kept, not removed."""
 
     source_id: UUID
     source_name: str

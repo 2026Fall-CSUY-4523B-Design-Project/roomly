@@ -139,6 +139,7 @@ class Listing:
     is_synthetic: bool
     created_at: dt.datetime
     updated_at: dt.datetime
+    listed_at: dt.datetime | None = None   # first time it entered search; set by trigger
 
 
 @dataclass(frozen=True)

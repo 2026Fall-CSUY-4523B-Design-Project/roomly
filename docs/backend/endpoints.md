@@ -44,15 +44,19 @@ written to the backend log (`ROOMLY_MAIL=log`).
 ## Listing Submission and cards (UC-2)
 | | |
 | --- | --- |
-| `POST /listings` | submit by manual entry; possible duplicates are held for review |
+| `POST /listings` | submit by manual entry. The listing waits (`under_review`) until an administrator approves it; a possible duplicate is also queued for duplicate review, never merged automatically |
 | `GET /listings/{id}` | guest · the full card with sources, conflicts, price history and price per sq ft (with its formula) |
 | `POST /listings/{id}/reports` | report wrong data or a wrong merge |
 
 ## Listing Administration (UC-2), administrators only
 | | |
 | --- | --- |
-| `GET /admin/sources` · `POST /admin/sources` · `PATCH /admin/sources/{id}` | listing sources. A feed's `config.adapter` picks its adapter: `samplefeed` (the simulator; `market: true` makes it change over time, `period_hours` sets how fast) or `rentcast` |
-| `POST /admin/ingest` | run ingestion now: `?source_id=` for one enabled feed, or every enabled feed. Answers one result per source: counts of `created`, `excluded`, `held`, `merged`, `updated`, `unchanged`, `removed`, `restored`, `skipped`, `failed`, or `error` when the source could not be read (its listings and `last_run_at` stay as they were). A listing is `removed` when the source reports it inactive or a complete fetch no longer returns it; `complete` is false when the fetch stopped at its page cap (RentCast `max_pages`), and then nothing is removed. `409` for a disabled or non-feed source or one already running |
+| `GET /admin/sources` · `POST /admin/sources` · `PATCH /admin/sources/{id}` | listing sources. A feed's `config.adapter` picks its adapter: `samplefeed` (the simulator; `market: true` makes it change over time, `period_hours` sets how fast) |
+| `POST /admin/ingest` | run ingestion now: `?source_id=` for one enabled feed, or every enabled feed. Answers one result per source: counts of `created`, `excluded`, `held`, `merged`, `updated`, `unchanged`, `removed`, `restored`, `skipped`, `failed`, or `error` when the source could not be read (its listings and `last_run_at` stay as they were). A listing is `removed` when the source reports it inactive or a complete fetch no longer returns it; `complete` is false when the adapter cut the fetch short, and then nothing is removed. `409` for a disabled or non-feed source or one already running |
+| `GET /admin/listings` | listings by `status`: `pending` (awaiting approval, the default), `searchable`, `excluded`, `removed` or `all`; `q` matches title, address or unit. Each item has the card, `submitted_by`, `queued_duplicates` and `scope_problems` (why it cannot be searchable) |
+| `PUT /admin/listings/{id}` | correct a listing's values; the body is the whole set (left out = Unknown). A searchable or excluded listing moves between the two as its scope changes; a new rent adds a price-history point and, in search, a price-change alert. `409` for a merged listing |
+| `POST /admin/listings/{id}/approve` | put a submission in search. `409` unless it is awaiting approval, clear of the duplicate queue and in scope (the message names what is missing) |
+| `POST /admin/listings/{id}/remove` · `/restore` | take a listing out of search or reject a submission (watchers of a searchable listing get a removal alert); bring a removed listing back. A feed listing returns if its feed still lists it |
 | `GET /admin/duplicates` | the duplicate review queue |
 | `POST /admin/duplicates/{id}/merge` · `/keep-separate` · `/split` | decide a candidate pair, or undo a merge |
 | `GET /admin/reports` · `POST /admin/reports/{id}/resolve` | user data reports |

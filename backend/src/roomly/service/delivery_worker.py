@@ -2,7 +2,7 @@
 
 Each tick (``run_once``) does three things, each record in its own short transaction:
 
-1. **Match.** For every saved search with alerts on, the listings first stored since its
+1. **Match.** For every saved search with alerts on, the listings that entered search since its
    watermark (``last_matched_at``) that meet it become ``new_match`` alerts, and the watermark
    moves on. The window overlaps the previous one by a few minutes so a listing committed late is
    not missed; the alert's unique key makes the overlap harmless (R-6.2). With the routing service
